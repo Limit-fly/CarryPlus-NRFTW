@@ -18,7 +18,7 @@ def count(n):
  check(0<=n<=2047,'背包记录数超出支持范围')
  if n<16:return bytes([n*8+2])
  return bytes([(n%16)*8+130,n//16])
-def scan(s,*,prefix=None):
+def inventory_start(s):
  v=s.v
  h=header(s)
  size=2 if v[h]&128 else 1
@@ -26,17 +26,26 @@ def scan(s,*,prefix=None):
  n=(v[h]&127)>>3
  if size==2:n+=16*v[h+1]
  check(count(n)==v[h:h+size],'背包计数格式不兼容')
- p=h+size;rows=[] if prefix is None else prefix
+ return n,h+size
+
+def record_end(v,p,i):
+ msg=f'第 {i+1} 条物品结构不兼容'
+ check(p+68<=len(v),msg)
+ flag,tag=v[p+23:p+25]
+ check((flag,tag) in ((0,0),(1,4)) or (flag==1 and tag<128 and tag&7==2),msg)
+ # Each optional entry precedes the fixed tail and occupies 12 bytes.
+ tail=p+12*(tag>>3)
+ check(tail+68<=len(v) and v[tail+53]==1 and v[tail+62:tail+64] in (b'\0\0',b'\x01\x42'),msg)
+ end=tail+(156 if v[tail+62] else 68)
+ check(end<=len(v),msg)
+ return end
+
+def scan(s,*,prefix=None):
+ n,p=inventory_start(s)
+ v=s.v
+ rows=[] if prefix is None else prefix
  for i in range(n):
-  msg=f'第 {i+1} 条物品结构不兼容'
-  check(p+68<=len(v),msg)
-  flag,tag=v[p+23:p+25]
-  check((flag,tag) in ((0,0),(1,4)) or (flag==1 and tag<128 and tag&7==2),msg)
-  # Each optional entry precedes the fixed tail and occupies 12 bytes.
-  tail=p+12*(tag>>3)
-  check(tail+68<=len(v) and v[tail+53]==1 and v[tail+62:tail+64] in (b'\0\0',b'\x01\x42'),msg)
-  end=tail+(156 if v[tail+62] else 68)
-  check(end<=len(v),msg)
+  end=record_end(v,p,i)
   rows.append(v[p:end]);p=end
  check(v[p:p+3]==b'\2\2\2','背包尾部不匹配')
  return rows,p
@@ -123,6 +132,31 @@ def full_profile(path,raw,s,rows,end):
  stats=statistics(s.v,end)
  owned={r[:8].hex() for r in rows}
  return dict(**stats,editable=editable(rows),path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
+def live_suffix(s,rows):
+ # A single unsupported record may precede a complete, unambiguous suffix.
+ # Never consume the unknown row, or use this recovery for file operations.
+ n,start=inventory_start(s)
+ left=n-len(rows)-1
+ if left<4:return []
+ v=s.v
+ gap=start+sum(map(len,rows))
+ matches=[]
+ for offset in range(gap+68,min(gap+4097,len(v)-68*left+1)):
+  if v[offset+23]>1:continue
+  pos=offset
+  try:
+   suffix=[]
+   for i in range(left):
+    end=record_end(v,pos,i)
+    suffix.append(v[pos:end])
+    pos=end
+  except ValueError:continue
+  if v[pos:pos+3]!=bytes([2,2,2]):continue
+  if sum(r[:8].hex() in catalog for r in suffix)<4:continue
+  if matches:return []
+  matches=suffix
+ return matches
+
 def discover():
  folders=save_folders()
  profiles=[];failed=0;partial=0;recent=[]
@@ -141,7 +175,9 @@ def discover():
     try:
      rows,end=scan(s,prefix=rows)
     except ValueError:
-     # A known prefix can identify a live inventory. It is never serialized.
+     # Use confirmed identifiers only. Unknown data never goes to the writer.
+     if len({(r[:8],u(r,11)) for r in rows if u(r,11)})<4:
+      rows.extend(live_suffix(s,rows))
      if len({(r[:8],u(r,11)) for r in rows if u(r,11)})<4:raise
      profile=dict(path=str(p),name=s.name,skin=s.v[h-50:h].hex(),partial=True,
                   count=len(rows),seeds=[[r[:8].hex(),u(r,11)] for r in rows])
