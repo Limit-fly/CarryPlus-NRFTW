@@ -61,9 +61,15 @@ def apply(key,n,digest):
 
 def show():
  raw=locate().read_bytes()
- s=Save(raw);rows,_=scan(s)
+ s=Save(raw);rows,end=scan(s)
+ # The optional statistics block is only recognized for the tested layout.
+ v=s.v;i=end+6827;stats={}
+ if (len(v)>=i+48 and v[i-16:i-8]==bytes.fromhex('70006c0000000000')
+     and v[i+8:i+20]==bytes(12) and u(v,i+20)==1
+     and u(v,i)<10000000 and u(v,i+4)<=99999999):
+  stats={'saveXP':u(v,i),'saveCoins':u(v,i+4)}
  owned={r[:8].hex() for r in rows}
- return dict(name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
+ return dict(**stats,name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 if __name__=='__main__':
  try:
   x=json.loads(sys.stdin.buffer.read().decode('utf8'))

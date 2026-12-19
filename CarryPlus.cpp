@@ -55,11 +55,23 @@ struct Live{
  int changeCoins(int before,int after){
   if(before<0||after<1||after>99999999||after==before||balance()!=before||sample().copies<4||!heartbeat())return 0;
   bool keep=wh!=nullptr;if(!writable())return 0;
+  // The simulation may already have propagated the new balance to other frames.
   int n=0;
   for(U addr:wallet.addresses){
-   int value;if(!alive()||!readCoin(addr,value)||value!=before)break;
+   int value;if(!alive()||!readCoin(addr,value))break;
+   if(value==after&&n){++n;continue;}
+   if(value!=before)break;
    SIZE_T wrote=0;if(!WriteProcessMemory(wh,(void*)addr,&after,4,&wrote)||wrote!=4)break;
    n++;
+  }
+  bool ok=n==wallet.addresses.size()&&balance()==after;
+  if(!ok&&n){
+   // Undo only our target value on the same verified wallet. Never replace another balance.
+   for(U addr:wallet.addresses){
+    int v;if(!alive()||!readCoin(addr,v)||v!=after)continue;
+    SIZE_T bytes=0;WriteProcessMemory(wh,(void*)addr,&before,4,&bytes);
+   }
+   n=balance()==before?0:-1;
   }
   if(!keep)closeWrite();
   return n;
@@ -98,23 +110,44 @@ struct Live{
  }
  bool enableXP(int rate){
   if(rate==1)return true;
-  if(!writable())return false;
-  int n=0;
-  for(auto&r:heroes){
+  if(rate!=2&&rate!=3&&rate!=5&&rate!=10)return false;
+  const U target=65536ull*rate;
+  QList<Hero*> active;
+  // Preflight before changing any simulation frame. Never claim an existing multiplier.
+  for(auto &r:heroes){
    if(latest>r.time+65536)continue;
-   U value=0;if(!rd(r.a-88,&value,8))continue;
-   if(value!=65536&&(!r.touched||value!=rate*65536ull))return false;
-   if(value==65536&&!xp(r,65536,rate*65536ull))continue;
-   if(rd(r.a-88,&value,8)&&value==rate*65536ull)n++;
+   char v[156];
+   if(!rd(r.a-88,v,sizeof v)||memcmp(v+88,who.skin.constData(),50)||!q(v+56))return false;
+   if(q(v)!=65536&&(!r.touched||q(v)!=target))return false;
+   active<<&r;
   }
-  return n>=3;
+  if(active.size()<3||!writable())return false;
+  for(auto r:active)r->touched=true;
+  return syncXP(active,65536,target)==0;
+ }
+ // A simulation update can copy an older frame over a completed write.
+ int syncXP(const QList<Hero*>& frames,U from,U to){
+  int pending=frames.size();
+  for(int pass=0;pending&&pass<4;++pass){
+   if(pass)Sleep(17);
+   for(auto r:frames){
+    U v=0;
+    if(rd(r->a-88,&v,8)&&v==from){r->touched=true;xp(*r,from,to);}
+   }
+   pending=0;
+   for(auto r:frames){
+    char v[156];
+    bool ok=rd(r->a-88,v,sizeof v)&&!memcmp(v+88,who.skin.constData(),50)&&q(v+56)&&q(v)==to;
+    if(to==65536)r->touched=!ok;
+    if(!ok)++pending;
+   }
+  }
+  return pending;
  }
  int resetXP(int rate){
-  int failed=0;
-  if(wh&&alive())for(auto &r:heroes)if(r.touched){
-   U x=0;if(rd(r.a-88,&x,8)&&x==65536)r.touched=false;
-   else if(!xp(r,65536ull*rate,65536))failed++;
-  }
+  QList<Hero*> frames;
+  if(wh&&alive())for(auto &r:heroes)if(r.touched)frames<<&r;
+  int failed=syncXP(frames,65536ull*rate,65536);
   closeWrite();return failed;
  }
  bool put(const Row&r,U addr,I goal){
@@ -212,7 +245,23 @@ struct Live{
     else runnerUp=max(runnerUp,times.last());
    }
   }
-  bags=best;if(!bags.empty())wallet=chooseWallet(candidates,bags.first().owner);
+  bags=best;
+  if(!bags.empty()){
+   U owner=bags.first().owner;
+   wallet=chooseWallet(candidates,owner);
+   // An unrelated all-zero structure may also match. Only resolve an ambiguity
+   // with a unique nonzero save match and consistent entity generation.
+   int saved=selected["saveCoins"].toInt(-1);
+   if(wallet.addresses.empty()&&saved>0){
+    WalletSet verifiedWallets;
+    for(const auto &[key,loc]:candidates){
+     if(key.first!=owner||loc.size()<4||loc.size()>20||key.second>>32!=owner>>32)continue;
+     wallet={owner,key.second,loc};
+     if(balance()==saved)verifiedWallets[key]=loc;
+    }
+    wallet=chooseWallet(verifiedWallets,owner);
+   }
+  }
   if(runnerUp&&bestMedian<=runnerUp){error="旧国度与新国度的背包无法区分，已禁止写入。";bags.clear();return;}
   if(bags.empty())error="没有找到足够一致的背包记录。请进入单人国度后重新定位。";
   progress=100;
@@ -311,11 +360,15 @@ struct App:QWidget{
   bool confirmed=QMessageBox::question(this,"核对当前余额",QString("%1\n游戏当前余额应为 %2\n目标总额为 %3\n\n请核对游戏显示。仅限已备份的单人国度，期间请勿买卖。余额不符请取消。确认修改？").arg(s.who.name,price(old),price(target)),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
   if(!confirmed||!ready||misses||s.balance()!=old){editing=false;controls();note.setText("已取消或余额已变化，未写入。");return;}
   int expected=s.wallet.addresses.size(),n=s.changeCoins(old,target);
-  if(!n){editing=false;controls();note.setText("角色或余额校验未通过，未修改。请重试定位。");return;}
+  if(n<=0){
+   editing=false;controls();
+   note.setText(n<0?"余额未能完全恢复。停止交易并检查备份，请勿重复写入。":"未确认修改，重新打开背包核对余额后再定位。");
+   return;
+  }
   note.setText("正在复核余额，请勿买卖。");
   QTimer::singleShot(1200,this,[this,n,expected,target]{
    editing=false;controls();
-   note.setText(ready&&n==expected&&s.balance()==target?"余额回读一致，请在游戏内核对。":"余额未完全确认。请停止操作并核对游戏，工具不会自动重试。");
+   note.setText(ready&&n==expected&&s.balance()==target?"余额回读一致。关闭再打开游戏背包以刷新显示。":"余额未完全确认。请停止操作并核对游戏，工具不会自动重试。");
   });
  }
  QComboBox role,kind;
@@ -332,13 +385,17 @@ struct App:QWidget{
  QList<Choice> entries;
 
  QTabBar tabs;QComboBox xpRate;QPushButton xpButton{"启用经验倍率"};QLabel reading{"经验未连接"},amount{"目标数量"};
+ int lastXP=-1,gain=0;
  int rate=1;QElapsedTimer clock;QString speed;
  bool adding()const{return tabs.currentIndex()==1;}
  void updateXP(){
   bool on=rate>1;
   xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
   xpButton.setEnabled(ready&&!busy&&!editing);role.setEnabled(!on&&!busy&&!editing);scan.setEnabled(!on&&!busy&&!editing);
-  if(!ready)reading.setText("尚未连接");else if(on)reading.setText(QString("经验 %1 × · 已启用").arg(rate));else reading.setText("经验未修改");
+  if(!ready||busy){reading.setText("尚未连接");return;}
+  QString text=lastXP<0?"存档经验未确认":QString("存档经验 %1").arg(lastXP);
+  if(gain>0)text+=QString(" · 较上次 +%1").arg(gain);
+  reading.setText(text+QString(" · %1 ×").arg(rate));
  }
  void stopXP(){
   int failed=s.resetXP(rate);rate=1;updateXP();
@@ -346,10 +403,10 @@ struct App:QWidget{
  }
  void toggleXP(){
   if(rate>1){stopXP();return;}
-  if(!ready||misses||editing)return;
+  if(!ready||misses||editing||busy)return;
   for(auto h:s.heroes){U x=0;if(!s.rd(h.a-88,&x,8)||x!=65536){note.setText("初始倍率不为 1 或读数不稳定，请关闭其他倍率工具再定位。");return;}}
   int v=xpRate.currentData().toInt();
-  if(QMessageBox::question(this,"确认经验倍率",QString("将 %1 的经验倍率设为 %2 倍。请确认在单人国度且已备份。离开前请先关闭倍率。实际结算待验证。").arg(s.who.name).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes||!ready||misses)return;
+  if(QMessageBox::question(this,"确认经验倍率",QString("将 %1 的经验倍率设为 %2 倍。请确认在单人国度且已备份。离开前请先关闭倍率。请以游戏中实际增加的经验为准。").arg(s.who.name).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes||!ready||misses)return;
   rate=v;if(!s.enableXP(rate)){stopXP();note.setText("经验字段不可用，已停止。");}updateXP();
  }
 
@@ -368,7 +425,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.0.1");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   auto main=new QVBoxLayout(this);main->setContentsMargins(22,18,22,18);main->setSpacing(12);
   auto line=[&](){auto l=new QHBoxLayout;main->addLayout(l);return l;};
@@ -382,6 +439,17 @@ struct App:QWidget{
   l=line();tabs.addTab("背包数量");tabs.addTab("材料增加");tabs.setExpanding(false);l->addWidget(&tabs);auto carry=new QPushButton("随身新增 · 主菜单");l->addWidget(carry);connect(carry,&QPushButton::clicked,this,[this]{carryMenu();});l->addStretch();
   l=line();reading.setObjectName("status");l->addWidget(&reading);l->addStretch();for(int r:{2,3,5,10})xpRate.addItem(QString("%1 ×").arg(r),r);l->addWidget(&xpRate);l->addWidget(&xpButton);
   connect(&tabs,&QTabBar::currentChanged,this,[this]{amount.setText(adding()?"增加数量":"目标数量");if(ready)populate();note.setText(adding()?"新增未持有物品请返回主菜单，再点「随身新增」。＊ 为暂译，部分仅存在于资源中。":"选择已有物品后填写目标数量。");});
+  auto verifyXP=new QPushButton("核对存档经验");l->addWidget(verifyXP);
+  connect(verifyXP,&QPushButton::clicked,this,[this]{
+   if(busy||editing||!ready||misses)return;
+   auto data=carryCall({{"action","read"}});
+   int v=data["saveXP"].toInt(-1);
+   if(v<0||data["name"]!=selected["name"]||data["skin"]!=selected["skin"]||data["saveCoins"].toInt(-2)!=s.balance()){
+    lastXP=-1;gain=0;updateXP();note.setText("存档结构或余额不匹配，请等自动保存后再核对。");return;
+   }
+   gain=lastXP>=0&&v>=lastXP?v-lastXP:0;lastXP=v;updateXP();
+   note.setText("仅显示上次自动保存的经验，增量按两次读数计算。升级或跨多次奖励时请以游戏为准。");
+  });
   connect(&xpButton,&QPushButton::clicked,this,[this]{toggleXP();});
   grid.setColumnCount(5);grid.setHorizontalHeaderLabels({"物品名称","分类","当前数量","上限","数量地址样本"});grid.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);grid.setColumnWidth(4,175);grid.verticalHeader()->setDefaultSectionSize(34);grid.verticalHeader()->hide();grid.setSelectionBehavior(QAbstractItemView::SelectRows);grid.setSelectionMode(QAbstractItemView::SingleSelection);grid.setShowGrid(false);grid.setAlternatingRowColors(true);grid.setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(&grid,1);
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);
@@ -399,7 +467,7 @@ struct App:QWidget{
   connect(&timer,&QTimer::timeout,this,[this]{tick();});timer.start(500);controls();
  }
  void reset(){
-  initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;if(rate>1)stopXP();entries.clear();grid.setRowCount(0);status.setText("未连接");bar.setValue(0);info.clear();select();
+  lastXP=selected["saveXP"].toInt(-1);gain=0;initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;if(rate>1)stopXP();entries.clear();grid.setRowCount(0);status.setText("未连接");bar.setValue(0);info.clear();select();
  }
  int index()const{int n=grid.currentRow();return n>=0&&n<entries.size()&&!grid.isRowHidden(n)?n:-1;}
  void controls(){
@@ -446,7 +514,7 @@ struct App:QWidget{
    if(!s.alive()||++misses>=5){reset();note.setText("角色计时停止或已切换场景，请重新定位。");}return;
   }
   misses=0;if(rate>1&&!s.enableXP(rate)){stopXP();note.setText("经验字段发生变化，已停止倍率。");}if(editing)return;
-  syncWallet();auto cur=s.sample();if(cur.copies<4){sameRows=0;return;}
+  updateXP();syncWallet();auto cur=s.sample();if(cur.copies<4){sameRows=0;return;}
   QString summary;int seen=0;bool update=false;
   for(auto &[id,g]:cur.groups)for(auto &r:g.rows){
    summary+=QString("%1/%2/%3/%4;").arg(id).arg(r.seed).arg(r.count).arg(r.locations.size()*3>=cur.copies*2?1:0);
