@@ -176,8 +176,7 @@ def discover():
      rows,end=scan(s,prefix=rows)
     except ValueError:
      # Use confirmed identifiers only. Unknown data never goes to the writer.
-     if len({(r[:8],u(r,11)) for r in rows if u(r,11)})<4:
-      rows.extend(live_suffix(s,rows))
+     rows.extend(live_suffix(s,rows))
      if len({(r[:8],u(r,11)) for r in rows if u(r,11)})<4:raise
      profile=dict(path=str(p),name=s.name,skin=s.v[h-50:h].hex(),partial=True,
                   count=len(rows),seeds=[[r[:8].hex(),u(r,11)] for r in rows])

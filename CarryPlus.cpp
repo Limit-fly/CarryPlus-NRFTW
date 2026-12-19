@@ -122,6 +122,8 @@ struct Live{
  int matching=0;
  int verified=0;
  U latest=0;
+ atomic<int> matchesFound{0},bagPages{0},bagCopies{0},timestamps{0},classPages{0},anchors{0};
+ atomic<bool> inventoryOnly{false};
  atomic<int> partial{0},recent{0};
  atomic<int> candidatesFound{0},moving{0},activeCount{0},blocksMissed{0};
  atomic<int> progress{0},folders{0},parsed{0},failed{0};
@@ -148,6 +150,7 @@ struct Live{
  #include "Insight.inc"
  bool enableXP(int rate){
   if(rate==1)return true;
+  if(inventoryOnly)return false;
   if(rate!=2&&rate!=3&&rate!=5&&rate!=10)return false;
   const U target=65536ull*rate;
   QList<Hero*> active;
@@ -235,6 +238,30 @@ struct Live{
    if(overlap.size()>=4)consistent<<candidate;
   }
   return consistent;
+ }
+ // A partial save without class pages can only confirm inventory.
+ // Demand four different seeded stacks with a quorum in the same layout.
+ int confirmedStacks(const Sample& view)const{
+  if(view.copies<4)return 0;
+  QSet<QPair<U,I>> found;
+  for(const auto &[id,g]:view.groups)for(const auto &row:g.rows){
+   if(row.id!=id||!row.seed||!who.seeds.contains(id,row.seed))continue;
+   QSet<U> unique(row.locations.begin(),row.locations.end());
+   if(unique.size()>=4&&unique.size()*3>=view.copies*2)found.insert({id,row.seed});
+  }
+  return int(found.size());
+ }
+ bool checkPartial(bool fallback,const Sample& view){
+  U owner=alternateOwner;
+  if(!owner||bags.empty()||!resolveOwner(owner)||bags.first().owner!=owner||
+     (insight.owner&&insight.owner!=owner)){
+   error="角色与背包归属不一致，请重新识别。";return false;
+  }
+  if(insight.owner==owner&&insight.classes.size()>=8)return true;
+  if(fallback){error="备用匹配缺少职业归属验证";return false;}
+  anchors=confirmedStacks(view);
+  if(anchors<4){error="独立背包验证缺少四组一致物品";return false;}
+  inventoryOnly=true;return true;
  }
  void locate(int idx){
   QFile f(":/live.json");if(!f.open(QFile::ReadOnly)){error="配置错误";return;}auto config=QJsonDocument::fromJson(f.readAll()).object();
@@ -416,12 +443,14 @@ struct Live{
      j=k;
     }
    }
+   matchesFound=matching;bagPages=int(candidate.size());
    if(candidate.size()>=4&&candidate.size()<=36){
     bags=candidate;auto snapNow=sample();QList<U> times;
     for(auto &[id,g]:snapNow.groups)for(auto&r:g.rows){
      QList<U> t;for(auto loc:r.locations){U stamp=0;if(rd(loc+Layout::SlotQuantity+404,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)t<<stamp;}
      if(t.size()*2>snapNow.copies){sort(t.begin(),t.end());times<<t[t.size()/2];}
     }
+    bagCopies=snapNow.copies;timestamps=int(times.size());
     if(times.size()<who.required)continue;
     sort(times.begin(),times.end());U med=times[times.size()/2];
     if(med>bestMedian){runnerUp=max(runnerUp,bestMax);bestMedian=med;bestMax=times.last();best=candidate;}
@@ -429,17 +458,22 @@ struct Live{
    }
   }
   bags=best;
-  if(!bags.empty())findInsight(heads[bags.first().owner]);
-  if(profile["partial"].toBool()){
-   if(bags.empty()||!insight.owner||insight.owner!=bags.first().owner||insight.classes.size()<8){
-    bags.clear();error="部分解析的角色归属无法确认";return;
-   }
-   alternateOwner=insight.owner;
+  if(bags.empty()){
+   if(matchesFound<who.required)error="可匹配的背包物品不足";
+   else if(bagPages<4||bagPages>36)error="背包记录组数异常";
+   else if(bagCopies<4)error="背包布局未取得一致结果";
+   else error="背包物品时间记录不足";
+   return;
+  }
+  findInsight(heads[bags.first().owner]);
+  classPages=int(insight.classes.size());
+  if(profile["partial"].toBool()&&!checkPartial(fallback,sample())){
+   bags.clear();return;
   }
   if(fallback&&(bags.empty()||bags.first().owner!=alternateOwner||insight.owner!=alternateOwner||insight.classes.size()<8)){
    bags.clear();error="角色与背包归属不一致，请重新识别。";return;
   }
-  if(!bags.empty()){
+  if(!inventoryOnly&&!bags.empty()){
    U owner=bags.first().owner;
    wallet=chooseWallet(candidates,owner);
    // An unrelated all-zero structure may also match. Only resolve an ambiguity
@@ -536,6 +570,7 @@ struct Live{
   for(auto &[key,vals]:votes)for(auto &[n,loc]:vals)if(loc.size()*2>s.copies){
    auto &g=s.groups[key.id];g.total+=n;g.rows<<Row{key.id,key.seed,n,loc};
   }
+  if(inventoryOnly&&confirmedStacks(s)<4)return {};
   return s;
  }
 };
@@ -625,7 +660,7 @@ struct App:QWidget{
  QProgressBar bar;
  QLabel scanLine,previous;
  int attempts=0;
- QString failure;
+ QString failure,lastFailureStats;
  qint64 elapsedMs=0;
  static QString stage(int n){
   if(n<8)return "读取构建和本地角色";
@@ -650,19 +685,29 @@ struct App:QWidget{
   if(ready)return;
   QString why=s.error;
   // Never include raw exceptions or arbitrary paths in the diagnostic record.
-  const QStringList reasons={"活动角色归属不一致","活动角色没有可核对的背包记录","最近角色背包格式不兼容","最近角色文件解析失败","部分解析的角色归属无法确认","角色特征匹配过多","角色归属核对失败","角色与背包归属不一致","未发现匹配的角色特征","角色计时未推进","角色计时步长不匹配","运行组件缺失","无法启动内置运行环境","游戏构建不兼容","读取游戏文件权限不足","找不到游戏配置文件","存档读取组件启动失败","回读超时","没有可用的本地版本目录","角色文件解析失败","版本目录中没有角色文件","未找到唯一可读的游戏进程","无法核对游戏路径","版本不匹配","未识别角色","扫描中止","检测到多个活动角色","角色特征相同","旧国度与新国度的背包无法区分","没有找到足够一致的背包记录","配置错误"};
+  const QStringList reasons={"可匹配的背包物品不足","背包记录组数异常","背包布局未取得一致结果","背包物品时间记录不足","备用匹配缺少职业归属验证","独立背包验证缺少四组一致物品","活动角色归属不一致","活动角色没有可核对的背包记录","最近角色背包格式不兼容","最近角色文件解析失败","部分解析的角色归属无法确认","角色特征匹配过多","角色归属核对失败","角色与背包归属不一致","未发现匹配的角色特征","角色计时未推进","角色计时步长不匹配","运行组件缺失","无法启动内置运行环境","游戏构建不兼容","读取游戏文件权限不足","找不到游戏配置文件","存档读取组件启动失败","回读超时","没有可用的本地版本目录","角色文件解析失败","版本目录中没有角色文件","未找到唯一可读的游戏进程","无法核对游戏路径","版本不匹配","未识别角色","扫描中止","检测到多个活动角色","角色特征相同","旧国度与新国度的背包无法区分","没有找到足够一致的背包记录","配置错误"};
   QString reason="扫描中断或进程变化";
   for(const auto &tag:reasons)if(why.startsWith(tag)){reason=tag;break;}
   if(why.startsWith("已解析"))reason="没有匹配的活动角色";
   if(why.startsWith("计时推进"))reason=QString("活动角色副本数异常 (%1)").arg(s.heroes.size());
   failure=scanSummary(s.progress.load())+" · "+reason;
+  lastFailureStats=scanStats();
   previous.setText("上次失败   "+failure);
+ }
+ QString scanStats()const{
+  const QStringList stages={"无","文件读取失败","文件校验或角色头失败","背包解析失败","部分背包可识别","完整解析","名称编码失败","时间相同无法区分"};
+  return QString("本地目录 %1  解析角色 %2  解析失败 %3  部分解析 %4  最近角色文件 %5\n"
+                 "候选 %6  计时推进 %7  活动 %8  读取失败块 %9  归属候选 %10\n"
+                 "物品匹配 %11  背包记录组 %12  一致副本 %13  时间记录 %14  职业记录 %15  独立物品 %16\n")
+   .arg(s.folders.load()).arg(s.parsed.load()).arg(s.failed.load()).arg(s.partial.load()).arg(stages.value(s.recent.load(),"未知"))
+   .arg(s.candidatesFound.load()).arg(s.moving.load()).arg(s.activeCount.load()).arg(s.blocksMissed.load()).arg(s.corroborated.load())
+   .arg(s.matchesFound.load()).arg(s.bagPages.load()).arg(s.bagCopies.load()).arg(s.timestamps.load()).arg(s.classPages.load()).arg(s.anchors.load());
  }
  QString reportText()const{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
-  const QStringList stages={"无","文件读取失败","文件校验或角色头失败","背包解析失败","部分背包可识别","完整解析","名称编码失败","时间相同无法区分"};
-  return QString("CarryPlus 1.3.5 / 36823\n状态  %1\n扫描  %2\n本地目录 %3  解析角色 %4  解析失败 %5\n上次失败  %6\n候选 %7  计时推进 %8  活动 %9  读取失败块 %10  归属候选 %11\n部分解析 %12  最近角色文件 %13\n")
-   .arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描")).arg(s.folders.load()).arg(s.parsed.load()).arg(s.failed.load()).arg(failure.isEmpty()?QString("无"):failure).arg(s.candidatesFound.load()).arg(s.moving.load()).arg(s.activeCount.load()).arg(s.blocksMissed.load()).arg(s.corroborated.load()).arg(s.partial.load()).arg(stages.value(s.recent.load(),"未知"));
+  if(ready&&s.inventoryOnly)state+=" · 仅背包";
+  return QString("CarryPlus 1.3.6 / 36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+   +scanStats()+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
   auto dir=QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
@@ -722,7 +767,7 @@ struct App:QWidget{
   traitRate.setEnabled(traitFactor==1&&!busy&&!editing);
   traitButton.setEnabled(!busy&&!editing&&(traitFactor>1||(z.id&&allowLive())));
   xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
-  xpButton.setEnabled((on||allowLive())&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!anyRate()&&!busy&&!editing);
+  xpButton.setEnabled((on||(!s.inventoryOnly&&allowLive()))&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!anyRate()&&!busy&&!editing);
   bool available=selected.contains("digest")&&!busy&&!editing&&!anyRate();
   backup.setEnabled(available);restore.setEnabled(available&&backed&&!ready);
   restore.setToolTip(!backed?"请先手动备份当前角色":"请先返回标题主菜单或关闭游戏");
@@ -737,7 +782,7 @@ struct App:QWidget{
  }
  void toggleXP(){
   if(rate>1){stopXP();return;}
-  if(!allowLive()||editing||busy)return;
+  if(s.inventoryOnly||!allowLive()||editing||busy)return;
   for(auto h:s.heroes){U x=0;if(!s.rd(h.a-88,&x,8)||x!=65536){note.setText("初始倍率不为 1 或读数不稳定，请关闭其他倍率工具再定位。");return;}}
   int v=xpRate.currentData().toInt();
   if(QMessageBox::question(this,"确认经验倍率",QString("将 %1 的经验倍率设为 %2 倍。请确认在单人国度，修改可能自动保存。离开前请先关闭倍率。请以游戏中实际增加的经验为准。").arg(s.who.name).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes||!allowLive())return;
@@ -764,7 +809,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.5");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.6");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -817,7 +862,7 @@ struct App:QWidget{
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);
   note.setWordWrap(true);note.setMinimumHeight(48);note.setObjectName("note");note.setText("进入单人国度后自动识别角色和背包。请选择已有物品，再输入目标数量。修改可能随游戏自动保存。");main->addWidget(&note);
   connect(&scan,&QPushButton::clicked,this,[this]{begin();});
-  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready){sessionStart=QDateTime::currentMSecsSinceEpoch();attach(s.matched);realmStatus.setText("等待本地自动保存");}finishedScan();status.setText(ready?"已连接":!selected.contains("digest")?"等待角色匹配":"连接暂停 · 上次角色");note.setText(ready?"仅限私人单人国度。确认上方勾选并等待本次角色与国度共同保存后，才可实时修改。":s.error);if(ready){populate();if(selected["partial"].toBool())note.setText("背包仅部分解析。已禁用存档操作，请核对角色和实时物品。");}controls();});
+  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready){sessionStart=QDateTime::currentMSecsSinceEpoch();attach(s.matched);realmStatus.setText("等待本地自动保存");}finishedScan();status.setText(ready?"已连接":!selected.contains("digest")?"等待角色匹配":"连接暂停 · 上次角色");note.setText(ready?"仅限私人单人国度。确认上方勾选并等待本次角色与国度共同保存后，才可实时修改。":s.error);if(ready){populate();if(s.inventoryOnly)note.setText("仅背包模式。已核对物品归属，金币、倍率和存档操作不可用。");else if(selected["partial"].toBool())note.setText("背包仅部分解析。已禁用存档操作，请核对角色和实时物品。");}controls();});
 
   connect(&kind,&QComboBox::currentIndexChanged,this,[this]{filter();});
   connect(&search,&QLineEdit::textChanged,this,[this]{filter();});
@@ -855,7 +900,7 @@ struct App:QWidget{
  }
  void begin(){
   reset();clock.start();busy=true;controls();misses=0;
-  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.alternateOwner=0;s.corroborated=0;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.partial=0;s.recent=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
+  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.alternateOwner=0;s.corroborated=0;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.inventoryOnly=false;s.matchesFound=0;s.bagPages=0;s.bagCopies=0;s.timestamps=0;s.classPages=0;s.anchors=0;s.partial=0;s.recent=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
   status.setText("正在只读定位");note.setText("正在核对版本、角色和背包。请留在同一国度，进度见上方。");
   s.matching=s.verified=0;int id=0;watcher.setFuture(QtConcurrent::run([this,id]{s.locate(id);}));
  }
