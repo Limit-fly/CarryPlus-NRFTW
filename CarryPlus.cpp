@@ -72,24 +72,34 @@ struct Live{
  int changeCoins(int before,int after){
   if(before<0||after<1||after>99999999||after==before||balance()!=before||sample().copies<4||!heartbeat())return 0;
   bool keep=wh!=nullptr;if(!writable())return 0;
-  // The simulation may already have propagated the new balance to other frames.
-  int n=0;
-  for(U base:wallet.bases){
-   int value;if(!alive()||!readCoin(base,value))break;
-   if(value==after&&n){++n;continue;}
-   if(value!=before)break;
-   SIZE_T wrote=0;if(!WriteProcessMemory(wh,(void*)(base+Layout::WalletBalance),&after,4,&wrote)||wrote!=4)break;
-   n++;
-  }
-  bool ok=n==wallet.bases.size()&&balance()==after;
-  if(!ok&&n){
-   // Undo only our target value on the same verified wallet. Never replace another balance.
-   for(U base:wallet.bases){
-    int v;if(!alive()||!readCoin(base,v)||v!=after)continue;
-    SIZE_T bytes=0;WriteProcessMemory(wh,(void*)(base+Layout::WalletBalance),&before,4,&bytes);
+  // A simulation frame can copy its old balance back while other frames update.
+  // Only reconcile these two observed values, and stop on a different owner/value.
+  const auto bases=wallet.bases;
+  bool wrote=false;
+  auto sync=[&](int from,int to){
+   for(int pass=0;pass<4;++pass){
+    if(pass)Sleep(17);
+    if(!alive()||bags.empty()||wallet.owner!=bags.first().owner)return false;
+    for(U base:bases){
+     int v;
+     if(!readCoin(base,v)||(v!=from&&v!=to))return false;
+    }
+    for(U base:bases){
+     int v;
+     if(!readCoin(base,v))return false;
+     if(v==to&&wrote)continue;
+     if(v!=from)return false;
+     SIZE_T bytes=0;
+     if(!WriteProcessMemory(wh,(void*)(base+Layout::WalletBalance),&to,4,&bytes)||bytes!=4)return false;
+     wrote=true;
+    }
+    if(balance()==to){Sleep(18);if(balance()==to)return true;}
    }
-   n=balance()==before?0:-1;
-  }
+   return false;
+  };
+  int n=0;
+  if(sync(before,after))n=int(bases.size());
+  else if(wrote&&!sync(after,before))n=-1;
   if(!keep)closeWrite();
   return n;
  }
