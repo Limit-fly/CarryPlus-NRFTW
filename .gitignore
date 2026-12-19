@@ -1,0 +1,8 @@
+build/
+*.cerimal
+*.log
+scan-check.txt
+__pycache__/
+*.user
+*.exe
+*.dll
