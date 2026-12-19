@@ -428,6 +428,7 @@ struct App:QWidget{
  QProgressBar bar;
  QTableWidget grid;
  QSpinBox value;
+ QCheckBox skipQuantity{"修改已有物品数量时不再询问"};
  QPushButton scan{"重新识别"},reload{"刷新列表"},cap{"填入上限"},write{"修改这一组"};
  QFutureWatcher<void> watcher;
  QTimer timer;
@@ -480,7 +481,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.1.0");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.1.1");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   auto main=new QVBoxLayout(this);main->setContentsMargins(22,18,22,18);main->setSpacing(12);
   auto line=[&](){auto l=new QHBoxLayout;main->addLayout(l);return l;};
@@ -495,6 +496,12 @@ struct App:QWidget{
   gold.setSuffix(" 金");silver.setSuffix(" 银");copper.setSuffix(" 铜");l->addWidget(&coinBtn);connect(&coinBtn,&QPushButton::clicked,this,[this]{coins();});
   bar.setFixedHeight(3);bar.setTextVisible(false);bar.setValue(0);main->addWidget(&bar);
   l=line();tabs.addTab("背包数量");tabs.addTab("材料增加");tabs.setExpanding(false);l->addWidget(&tabs);auto carry=new QPushButton("随身新增 · 主菜单");l->addWidget(carry);connect(carry,&QPushButton::clicked,this,[this]{carryMenu();});l->addStretch();
+  l->addWidget(&skipQuantity);
+  skipQuantity.setToolTip("仅针对背包数量和已有材料的增加。取消勾选即可恢复确认提示。");
+  skipQuantity.setChecked(QSettings("CarryPlus","NRFTW36823").value("skipQuantityConfirm",false).toBool());
+  connect(&skipQuantity,&QCheckBox::toggled,this,[](bool skip){
+   QSettings("CarryPlus","NRFTW36823").setValue("skipQuantityConfirm",skip);
+  });
   l=line();reading.setObjectName("status");l->addWidget(&reading);l->addStretch();for(int r:{2,3,5,10})xpRate.addItem(QString("%1 ×").arg(r),r);l->addWidget(&xpRate);l->addWidget(&xpButton);
   connect(&tabs,&QTabBar::currentChanged,this,[this]{amount.setText(adding()?"增加数量":"目标数量");if(ready)populate();note.setText(adding()?"新增未持有物品请返回主菜单，再点「随身新增」。＊ 为暂译，部分仅存在于资源中。":"选择已有物品后填写目标数量。");});
   auto verifyXP=new QPushButton("核对存档经验");l->addWidget(verifyXP);
@@ -513,7 +520,7 @@ struct App:QWidget{
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);
   note.setWordWrap(true);note.setMinimumHeight(48);note.setObjectName("note");note.setText("进入单人国度后自动识别角色和背包。请选择已有物品，再输入目标数量。修改可能随游戏自动保存。");main->addWidget(&note);
   connect(&scan,&QPushButton::clicked,this,[this]{begin();});
-  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready)attach(s.matched);bar.setValue(ready?100:0);status.setText(ready?"已连接":!selected.contains("digest")?"等待进入单人国度":"连接暂停 · 上次角色");note.setText(ready?"选择物品后输入目标数量。只有确认时才会尝试修改当前组。":s.error);if(ready)populate();controls();});
+  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready)attach(s.matched);bar.setValue(ready?100:0);status.setText(ready?"已连接":!selected.contains("digest")?"等待进入单人国度":"连接暂停 · 上次角色");note.setText(ready?"选择物品后输入目标数量。点击修改按钮才会写入当前组。":s.error);if(ready)populate();controls();});
 
   connect(&kind,&QComboBox::currentIndexChanged,this,[this]{filter();});
   connect(&search,&QLineEdit::textChanged,this,[this]{filter();});
@@ -591,12 +598,27 @@ struct App:QWidget{
    if(r.count!=c.n||(c.n==0&&cur.groups.count(c.id))){grid.item(i,2)->setText("请刷新");if(i==index())write.setEnabled(false);}
   }
  }
+ bool confirmQuantity(const QString &name,int before,int goal){
+  if(skipQuantity.isChecked())return true;
+  QMessageBox box(QMessageBox::Question,"确认修改数量",
+   QString("%1   /   %2    %3 → %4\n\n仅限单人国度。修改可能自动保存，确认写入？").arg(s.who.name,name).arg(before).arg(goal),
+   QMessageBox::Yes|QMessageBox::No,this);
+  box.setTextFormat(Qt::PlainText);
+  box.button(QMessageBox::Yes)->setText("确认修改");
+  box.button(QMessageBox::No)->setText("取消");
+  box.setDefaultButton(QMessageBox::No);
+  auto remember=new QCheckBox("记住我的选择，以后修改已有物品数量不再询问");
+  box.setCheckBox(remember);
+  if(box.exec()!=QMessageBox::Yes)return false;
+  if(remember->isChecked())skipQuantity.setChecked(true);
+  return true;
+ }
  void submit(){
   int i=index();if(i<0||editing||!ready||s.items.value(entries[i].id).locked)return;
   auto c=entries[i];int goal=value.value()+(adding()?c.n:0);auto name=s.items[c.id].name;
   if(adding()&&!c.n){carryMenu(name);return;}
   editing=true;controls();
-  bool yes=QMessageBox::question(this,"确认只修改这一组",QString("%1   /   %2    %3 → %4\n\n仅用于自己单人国度。修改可能自动保存，存在回档或崩溃风险。确认写入？").arg(s.who.name,name).arg(c.n).arg(goal),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
+  bool yes=confirmQuantity(name,c.n,goal);
   if(!yes||!ready||misses){editing=false;controls();return;}
   apply(c,goal);
  }
