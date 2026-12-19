@@ -486,7 +486,7 @@ struct App:QWidget{
   auto line=[&](){auto l=new QHBoxLayout;main->addLayout(l);return l;};
   auto l=line();auto title=new QLabel("实时背包   /   PLUS · 金币");title->setObjectName("title");l->addWidget(title);l->addStretch();l->addWidget(&info);status.setObjectName("status");l->addWidget(&status);
   role.addItem(selected.value("name").toString("等待识别"));
-  l=line();l->addWidget(&backup);l->addWidget(&restore);l->addWidget(&snapshot);l->addStretch();l->addWidget(new QLabel("直接修改当前角色 · 不自动备份"));
+  l=line();l->addWidget(&backup);l->addWidget(&restore);l->addWidget(&snapshot);l->addWidget(&source);l->addStretch();l->addWidget(new QLabel("直接修改当前角色 · 不自动备份"));
   connect(&backup,&QPushButton::clicked,this,[this]{manual(false);});
   connect(&restore,&QPushButton::clicked,this,[this]{manual(true);});
   l=line();l->addWidget(&role);l->addWidget(&scan);l->addWidget(&reload);search.setPlaceholderText("搜索名称");l->addWidget(&search,1);kind.addItems({"全部物品","所有食物","熟食","饮品","口粮","食材","制作","强化","种植","宝石","余烬","供品","药剂与消耗品","投掷物","扩展材料","食材与料理","其他（只读）"});l->addWidget(&kind);

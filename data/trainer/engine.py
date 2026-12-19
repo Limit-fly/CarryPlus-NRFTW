@@ -2,8 +2,39 @@ import json, os, sys, datetime, tempfile, struct, hashlib
 from pathlib import Path
 import zstandard as z
 from hash64 import xx
-base=Path(os.environ["USERPROFILE"])/"AppData/LocalLow/Moon Studios/NoRestForTheWicked/SavesPTR202611"
-metadata=Path(os.environ["CARRY_GAME"]).parent/"NoRestForTheWicked_Data/il2cpp_data/Metadata/global-metadata.dat"
+import re, winreg
+game=Path(os.environ['CARRY_GAME'])
+data=game.parent/'NoRestForTheWicked_Data'
+metadata=data/'il2cpp_data/Metadata/global-metadata.dat'
+def resolve_root():
+ if game.name.lower()!='norestforthewicked.exe' or not game.is_file():
+  raise ValueError('无法核对运行中的游戏程序')
+ version=json.loads((data/'StreamingAssets/build_version.json').read_text('utf-8-sig'))['BuildID']
+ config=json.loads((data/'StreamingAssets/build-meta.json').read_text('utf-8-sig'))
+ if version!=36823 or str(version)!=config['TeamCityBuildId'] or config['Config']['PtrBuild'] is not True:
+  raise ValueError('运行版本不支持，未读取其他版本的存档')
+ # Unity metadata v39 stores a string literal offset table and its UTF-8 payload.
+ with metadata.open('rb') as f:
+  magic,fmt,off,size,count,start,length,n=struct.unpack('<8I',f.read(32))
+  if (magic,fmt)!=(0xfab11baf,39) or count!=n+1 or size!=count*4 or not 0<size<4000000 or not 0<length<16000000:
+   raise ValueError('无法识别存档目录表')
+  f.seek(off);indices=struct.unpack('<%dI'%count,f.read(size))
+  f.seek(start);pool=f.read(length)
+ names={pool[a:b] for a,b in zip(indices,indices[1:]) if 8<=b-a<=20 and pool.startswith(b'SavesPTR',a)}
+ names={name.decode('ascii') for name in names if re.fullmatch(rb'SavesPTR[0-9]+',name)}
+ if len(names)!=1:raise ValueError('游戏中的存档目录不唯一，已停止')
+ return Path(os.environ['USERPROFILE'])/'AppData/LocalLow/Moon Studios/NoRestForTheWicked'/names.pop(),str(version)
+base,build=resolve_root()
+def account_folder():
+ try:
+  with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Valve\Steam\ActiveProcess') as key:
+   account=winreg.QueryValueEx(key,'ActiveUser')[0]
+ except OSError:
+  account=0
+ if not account:raise ValueError('未确认 Steam 登录账号，请登录后重试')
+ folder=base/str(76561197960265728+account)/build
+ if not folder.is_dir() or folder.resolve()!=folder:raise ValueError('当前版本与 Steam 账号下没有可用存档')
+ return folder
 with metadata.open("rb") as stream:
  stream.seek(16588680)
  dictionary=stream.read(112640)

@@ -2,11 +2,11 @@ import sys, time, secrets, shutil
 from pathlib import Path
 root=Path(__file__).resolve().parent
 sys.path.insert(0,str(root.parent/'trainer'))
-from engine import Save,base,check,atomic,sha,u,json,os,struct,datetime
+from engine import Save,account_folder,check,atomic,sha,u,json,os,struct,datetime
 catalog=json.loads((root/'live.json').read_text(encoding='utf8'))['items']
 def locate():
  path=Path(os.environ['CARRY_FILE'])
- check(path.is_absolute() and path.resolve()==path and path.is_file() and path.parent.parent.parent==base and path.parent.parent.name.isdigit() and path.parent.name=='36823' and path.match('Character_*.cerimal'),'请选择 36823 角色文件')
+ check(path.is_absolute() and path.resolve()==path and path.is_file() and path.parent==account_folder() and path.match('Character_*.cerimal'),'请选择 36823 角色文件')
  return path
 def header(s):
  v=s.v
@@ -68,7 +68,7 @@ def show(path=None):
  return dict(**stats,path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 def discover():
  profiles=[]
- for p in base.glob('*/36823/Character_*.cerimal'):
+ for p in account_folder().glob('Character_*.cerimal'):
   if not p.parent.parent.name.isdigit() or p.resolve()!=p or not p.is_file():continue
   try:profiles.append(show(p))
   except Exception:continue
@@ -78,9 +78,9 @@ def manual(cmd):
  p=locate()
  raw=p.read_bytes()
  current=Save(raw)
- identity='/'.join(p.parts[-3:])
+ identity='/'.join(p.parts[-4:])
  check(current.name==cmd['name'] and current.v[header(current)-50:header(current)].hex()==cmd['skin'],'角色已变化，请重新识别')
- dst=Path(os.environ['LOCALAPPDATA'])/'CarryPlus'/'manual'/p.parent.parent.name/p.parent.name/(p.stem+'.snapshot')
+ dst=Path(os.environ['LOCALAPPDATA'])/'CarryPlus'/'manual'/p.parent.parent.parent.name/p.parent.parent.name/p.parent.name/(p.stem+'.snapshot')
  check(dst.resolve()==dst,'备份路径异常')
  def load():
   payload=dst.read_bytes()

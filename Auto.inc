@@ -1,5 +1,5 @@
  QPushButton backup{"备份存档"},restore{"恢复原本存档"};
- QLabel snapshot;
+ QLabel snapshot,source;
  DWORD linked=0;
  qint64 retryAt=0;
  bool backed=false;
@@ -41,6 +41,10 @@
   bindPath(game,file);
   QSettings settings("CarryPlus","NRFTW36823");
   settings.setValue("lastFile",file);settings.setValue("lastGame",game);
+  auto folder=QFileInfo(file).absoluteDir();
+  QString version=folder.dirName();folder.cdUp();folder.cdUp();
+  source.setText(folder.dirName()+" / "+version);
+  source.setToolTip(QDir::toNativeSeparators(file));
   role.clear();role.addItem(data["name"].toString());
   lastXP=data["saveXP"].toInt(-1);
   showBackup(carryCall(request("status")));
@@ -51,7 +55,7 @@
   if(pid!=linked){
    reset();linked=pid;retryAt=0;
    if(pid){
-    selected={};backed=false;role.clear();role.addItem("等待识别");snapshot.clear();
+    selected={};backed=false;role.clear();role.addItem("等待识别");snapshot.clear();source.clear();
     bindPath(game,{});
    }
    controls();
