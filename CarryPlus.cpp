@@ -14,7 +14,7 @@ U q(const char*p){return get<U>(p);}
 I d(const char*p){return get<I>(p);}
 QString hexloc(U p){return "0x"+QString::number(p,16).toUpper();}
 struct Material{QString name,cat;int cap;QString eng={};bool extra=false,locked=false;};
-struct Profile{QString name;QByteArray skin;QMultiMap<U,I> seeds;};
+struct Profile{QString name;QByteArray skin;QMultiMap<U,I> seeds;int required=4;};
 struct Hero{U a,time;bool touched=false;};
 struct Entry{U id,loc;I seed,n;};
 struct Bag{U owner,anchor;};
@@ -284,6 +284,8 @@ struct Live{
   if(bySkin[who.skin].size()!=1){error="角色特征相同，无法安全区分存档。";return;}
   auto profile=bySkin[who.skin].first();matched=profile;who.name=profile["name"].toString();
   for(auto v:profile["seeds"].toArray()){auto a=v.toArray();who.seeds.insert(q(QByteArray::fromHex(a[0].toString().toLatin1())),I(a[1].toInteger()));}
+  // For the initial outfit require all three distinct instances, including read-only gear.
+  if(profile["count"].toInt()==3&&who.seeds.uniqueKeys().size()==3)who.required=3;
   QList<Bag> best;U bestMedian=0, runnerUp=0, bestMax=0;
   for(auto &[owner,locs]:owners){
    if(locs.size()<12)continue;
@@ -293,9 +295,9 @@ struct Live{
    for(auto &[key,v]:lanes){
     for(int j=0;j<v.size();){
      int k=j+1;while(k<v.size()&&v[k]-v[j]<440*185)k++;
-     if(k-j>=4){
+     if(k-j>=who.required){
       int matches=0;for(int x=j;x<k;x++){char raw[24];if(rd(v[x]-16,raw,24)&&who.seeds.contains(q(raw+16),d(raw+4)))matches++;}
-      if(matches>=4){candidate<<Bag{owner,v[(j+k)/2]};matching=max(matches,matching);}
+      if(matches>=who.required){candidate<<Bag{owner,v[(j+k)/2]};matching=max(matches,matching);}
      }
      j=k;
     }
@@ -306,7 +308,7 @@ struct Live{
      QList<U> t;for(auto loc:r.locations){U stamp=0;if(rd(loc+Layout::SlotQuantity+404,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)t<<stamp;}
      if(t.size()*2>snapNow.copies){sort(t.begin(),t.end());times<<t[t.size()/2];}
     }
-    if(times.size()<4)continue;
+    if(times.size()<who.required)continue;
     sort(times.begin(),times.end());U med=times[times.size()/2];
     if(med>bestMedian){runnerUp=max(runnerUp,bestMax);bestMedian=med;bestMax=times.last();best=candidate;}
     else runnerUp=max(runnerUp,times.last());
@@ -346,7 +348,8 @@ struct Live{
  Sample sample(){
   Sample s;map<Stack,map<int,QList<U>>> votes;
   using Lane=map<Stack,pair<int,U>>;
-  map<vector<pair<U,I>>,vector<Lane>> layouts;
+  using Identity=vector<pair<U,I>>;
+  map<pair<U,Identity>,vector<Lane>> layouts;
   QSet<U> seenAddresses;
   constexpr int radius=170;
   QByteArray bytes(440*(2*radius+2),Qt::Uninitialized);
@@ -354,30 +357,44 @@ struct Live{
    U start=bag.anchor-radius*Layout::SlotStride-Layout::SlotItem;
    if(!rd(start,bytes.data(),bytes.size()))continue;
    map<Stack,pair<int,U>> found;
-   int known=0;
+   QSet<QPair<U,I>> known;
    for(int j=0;j<=radius*2;j++){
     const char*p=bytes.constData()+440*j;// From the quantity field, this record's owner is +396, not -44.
     if(q(p+440)!=bag.owner)continue;
     U id=q(p+48);auto it=items.constFind(id);
     if(it==items.cend()||d(p+44)<1||d(p+44)>I(it->cap)||d(p+40)>1)continue;
     Stack token{id,d(p+36)};
-    if(who.seeds.contains(id,token.seed))known++;
+    if(who.seeds.contains(id,token.seed))known.insert({id,token.seed});
     if(found.count(token))found[token]={0,0};
     else found[token]={int(d(p+44)),start+Layout::SlotStride*j};
    }
-   if(known<4)continue;
+   if(known.size()<who.required)continue;
    vector<pair<U,I>> ids;bool overlap=false;
    for(auto &[key,r]:found)if(r.first){
     if(seenAddresses.contains(r.second)){overlap=true;break;}
     ids.emplace_back(key.id,key.seed);
    }
-   if(overlap||ids.size()<4)continue;
+   if(overlap||ids.size()<size_t(who.required))continue;
    for(auto &[key,r]:found)if(r.first)seenAddresses.insert(r.second);
-   layouts[ids].push_back(std::move(found));
+   // Starter items all use seed zero. A reload may leave the previous
+   // three-item snapshot in the same owner pool. Separate its creation time.
+   U batch=0;
+   if(who.required==3){
+    QList<U> stamps;
+    for(auto &[key,r]:found)if(r.first&&who.seeds.contains(key.id,key.seed)){
+     U stamp=0;
+     if(rd(r.second+Layout::SlotQuantity+404,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)stamps<<stamp;
+    }
+    if(stamps.size()!=3)continue;
+    sort(stamps.begin(),stamps.end());batch=stamps[1];
+   }
+   layouts[{batch,ids}].push_back(std::move(found));
   }
   // A partial inventory can overlap the confirmed list. It cannot vote on absent stacks.
   const vector<Lane>* complete=nullptr;size_t largest=0;
-  for(auto &[ids,lanes]:layouts){
+  const U currentBatch=layouts.empty()?0:layouts.rbegin()->first.first;
+  for(auto &[key,lanes]:layouts){
+   if(key.first!=currentBatch)continue;
    if(lanes.size()<4)continue;
    if(lanes.size()>largest){complete=&lanes;largest=lanes.size();}
    else if(lanes.size()==largest)complete=nullptr;
@@ -529,12 +546,12 @@ struct App:QWidget{
   QTimer::singleShot(1300,this,[this,c,goal,name]{
    editing=false;if(!ready){note.setText("连接中断，无法确认写入结果。请在游戏内检查。");controls();return;}
    auto cur=s.sample();auto r=lookup(cur,c);bool ok=r.count==goal&&r.locations.size()*3>=cur.copies*2;
-   status.setText("已连接");note.setText(ok?QString("%1   %2 → %3，内存回读一致。请重新打开背包核对显示。").arg(name).arg(c.n).arg(goal):"回读未确认，请检查背包。不会自动重试。");
+   status.setText("已连接");note.setText(ok?QString("%1   %2 → %3，内存回读一致。请等待自动保存，重进核实。").arg(name).arg(c.n).arg(goal):"回读未确认，请检查背包。不会自动重试。");
    populate();controls();
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.2.0");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.2.1");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }

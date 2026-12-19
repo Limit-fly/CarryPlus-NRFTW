@@ -92,7 +92,7 @@ def show(path=None):
  s=Save(raw);rows,end=scan(s)
  stats=statistics(s.v,end)
  owned={r[:8].hex() for r in rows}
- return dict(**stats,path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
+ return dict(**stats,path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 def discover():
  profiles=[];failures=[]
  for p in account_folder().glob('Character_*.cerimal'):
