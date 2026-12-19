@@ -13,7 +13,7 @@ template<class T> T get(const char*p){T x;memcpy(&x,p,sizeof x);return x;}
 U q(const char*p){return get<U>(p);}
 I d(const char*p){return get<I>(p);}
 QString hexloc(U p){return "0x"+QString::number(p,16).toUpper();}
-struct Material{QString name,cat;int cap;QString eng={};bool extra=false,locked=false;};
+struct Material{QString name,cat;int cap;QString eng={};bool extra=false,locked=false,hidden=false;};
 struct Profile{QString name;QByteArray skin;QMultiMap<U,I> seeds;int required=4;};
 struct Hero{U a,time;bool touched=false;};
 struct Entry{U id,loc;I seed,n;};
@@ -276,7 +276,7 @@ struct Live{
   if(anchors<4){error="独立背包验证缺少四组一致物品";return false;}
   inventoryOnly=true;return true;
  }
- void locate(int idx){
+ void loadCatalog(){
   QFile f(":/live.json");if(!f.open(QFile::ReadOnly)){error="配置错误";return;}auto config=QJsonDocument::fromJson(f.readAll()).object();
   auto list=config["items"].toObject();for(auto k:list.keys()){auto a=list[k].toArray();items.insert(q(QByteArray::fromHex(k.toLatin1())),{a[0].toString(),a[1].toString(),a[2].toInt(),a[3].toString(),a.size()>4&&a[4].toBool()});}
   QFile more(":/readonly.json");
@@ -284,9 +284,12 @@ struct Live{
    const auto data=QJsonDocument::fromJson(more.readAll()).object();
    for(auto i=data.begin();i!=data.end();++i){
     auto key=QByteArray::fromHex(i.key().toLatin1());auto v=i.value().toArray();
-    if(key.size()==8&&!items.contains(q(key)))items.insert(q(key),{v[0].toString(),"其他（只读）",9999,v[1].toString(),false,true});
+    if(key.size()==8&&!items.contains(q(key)))items.insert(q(key),{v[0].toString(),"其他（只读）",9999,v[1].toString(),false,true,v.size()>2&&v.at(2).toBool()});
    }
   }
+ }
+ void locate(int idx){
+  loadCatalog();if(!error.isEmpty())return;
   matched={};QJsonArray profiles;
   if(idx)profiles.append(selected);
   else{
@@ -783,7 +786,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.4.0 / 36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.4.1 / 36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -886,7 +889,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.4.0");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.4.1");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -982,9 +985,13 @@ struct App:QWidget{
   s.matching=s.verified=0;int id=0;watcher.setFuture(QtConcurrent::run([this,id]{s.locate(id);}));
  }
  void populate(){
-  auto b=s.sample();if(b.copies<4){grid.setRowCount(0);entries.clear();info.setText("背包未确认");return;}QSignalBlocker lock(&grid);
+  displaySample(s.sample());
+ }
+ void displaySample(const Sample &b){
+  if(b.copies<4){grid.setRowCount(0);entries.clear();info.setText("背包未确认");return;}QSignalBlocker lock(&grid);
   grid.setRowCount(0);entries.clear();
-  for(auto &[id,g]:b.groups)for(auto&r:g.rows)entries<<Choice{id,r.seed,r.count};
+  // Hidden read-only items remain in the live sample for identity and quorum checks.
+  for(auto &[id,g]:b.groups)if(!s.items.value(id).hidden)for(auto&r:g.rows)entries<<Choice{id,r.seed,r.count};
   int total=entries.size(),locked=0;for(auto e:entries)if(s.items.value(e.id).locked)locked++;if(adding())for(auto id:s.items.keys())if(!s.items.value(id).locked&&!b.groups.count(id))entries<<Choice{id,0,0};
   sort(entries.begin(),entries.end(),[&](Choice a,Choice b){return s.items[a.id].name.localeAwareCompare(s.items[b.id].name)<0;});
   info.setText(QString("%1    ·    %2 组已持有    ·    其中 %3 组只读").arg(speed).arg(total).arg(locked));
@@ -1015,7 +1022,7 @@ struct App:QWidget{
   if(traitFactor>1&&!s.boost(traitFactor)){stopTrait();note.setText("职业状态变化，已关闭职业倍率，请核对实际点数。");}
   controls();if(editing||bagMisses)return;
   QString summary;int seen=0;bool update=false;
-  for(auto &[id,g]:cur.groups)for(auto &r:g.rows){
+  for(auto &[id,g]:cur.groups)if(!s.items.value(id).hidden)for(auto &r:g.rows){
    summary+=QString("%1/%2/%3/%4;").arg(id).arg(r.seed).arg(r.count).arg(r.locations.size()*3>=cur.copies*2?1:0);
    seen++;
   }
@@ -1077,7 +1084,9 @@ int main(int argc,char**argv){QApplication app(argc,argv);app.setStyle("Fusion")
    auto cls=w.s.classProgress();
    out<<"class "<<cls.id<<" "<<cls.current<<" "<<cls.total<<" "<<w.s.insight.classes.size()<<"\n";
    out<<w.s.who.name<<" "<<w.s.balance()<<" "<<snap.copies<<" "<<w.entries.size()<<"\n";
-   if(w.grid.rowCount()!=w.entries.size()||snap.copies<4)return 5;
+   int visible=0;
+   for(auto &[id,g]:snap.groups)if(!w.s.items.value(id).hidden)visible+=int(g.rows.size());
+   if(w.grid.rowCount()!=visible||w.entries.size()!=visible||snap.copies<4)return 5;
    int i=0;for(auto c:w.entries){
     auto r=lookup(snap,c);bool locked=w.s.items.value(c.id).locked;
     if(r.count!=c.n||r.locations.size()!=snap.copies||w.grid.item(i,2)->text().toInt()!=c.n)return 6;
