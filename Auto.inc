@@ -24,8 +24,8 @@
   return pid;
  }
  static void bindPath(const QString &game,const QString &file){
-  SetEnvironmentVariableW(L"CARRY_GAME",reinterpret_cast<LPCWSTR>(game.utf16()));
-  SetEnvironmentVariableW(L"CARRY_FILE",reinterpret_cast<LPCWSTR>(file.utf16()));
+  _wputenv_s(L"CARRY_GAME",reinterpret_cast<LPCWSTR>(game.utf16()));
+  _wputenv_s(L"CARRY_FILE",reinterpret_cast<LPCWSTR>(file.utf16()));
  }
  QJsonObject request(QString action){
   return {{"action",action},{"name",selected["name"]},{"skin",selected["skin"]}};
