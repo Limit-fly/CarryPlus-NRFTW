@@ -135,6 +135,7 @@ struct Live{
   if(!WriteProcessMemory(wh,(void*)(r.a-88),&to,8,&z)||z!=8)return false;
   r.touched=to!=65536;return true;
  }
+ #include "Insight.inc"
  bool enableXP(int rate){
   if(rate==1)return true;
   if(rate!=2&&rate!=3&&rate!=5&&rate!=10)return false;
@@ -230,7 +231,7 @@ struct Live{
   sort(masks.begin(),masks.end());masks.erase(unique(masks.begin(),masks.end()),masks.end());
   map<U,QByteArray> fingerprints;
   WalletSet candidates;wallet={};vector<Hero> cand;
-  map<U,vector<U>> owners;
+  map<U,vector<U>> owners,heads;
   constexpr U block=1024*1024;
   vector<char> b(block+1024);
   for(auto [a,n]:regions)for(U off=0;off<n;off+=block){
@@ -246,6 +247,7 @@ struct Live{
        if(bySkin.count(fingerprint)){cand.push_back({addr,q(tmp+56)});fingerprints[addr]=fingerprint;}
       }
      }
+     if(!(i%64)&&val>>60==8&&I(val)>0&&I(val)<1000000&&(i+1312>z||classPage(p)||statPage(p)))heads[val].push_back(a+off+i);
      if(val>>60==8&&i>=24&&i+32<=z&&coinShape(p))candidates[{val,q(p-8)}].append(a+off+i-24);
      if(i+448>z||!d(p+44)||d(p+44)>9999||d(p+40)>1)continue;
      val=q(p+440);
@@ -315,6 +317,7 @@ struct Live{
    }
   }
   bags=best;
+  if(!bags.empty())findInsight(heads[bags.first().owner]);
   if(!bags.empty()){
    U owner=bags.first().owner;
    wallet=chooseWallet(candidates,owner);
@@ -507,22 +510,50 @@ struct App:QWidget{
 
  QTabBar tabs;QComboBox xpRate;QPushButton xpButton{"启用经验倍率"};QLabel reading{"经验未连接"},amount{"目标数量"};
  int lastXP=-1,gain=0;
+ QLabel traitText;QPushButton traitButton{"启用职业倍率"};QComboBox traitRate;
+ bool traitMode=false;
+ QString className(int id)const{
+  static const QStringList names=QString("无 掠夺者 割喉者 剑斗士 牧师 鞭笞者 驱魔人 炎术师 冰霜法师 驭雷者 蛮兵 守护者 圣骑士 圣殿骑士 神秘 刺客 幽魂 龙骑兵 女巫 诡术师 蛇使 狂战士 野蛮人 枪骑兵 弓箭手 游侠 旧法师 哨兵 神射手 军阀 骑士 圣战骑士 旧咒卫 刀锋大师 预言者 死灵法师 朝圣者 僧人 苦行者 柔术师 瘟疫使者 旧炎术师 塞利姆").split(' ');
+  return names.value(id);
+ }
+ void toggleTrait(){
+  if(traitMode){stopXP();return;}
+  if(!allowLive()||editing||rate!=1)return;
+  auto z=s.classProgress();if(!z.id)return;
+  int v=traitRate.currentData().toInt();editing=true;controls();
+  bool yes=QMessageBox::question(this,"确认职业倍率",QString("%1 · %2 · 职业洞察 %3 倍\n仅限私人单人国度。稳定后补发额外点数，可能随游戏保存。请先备份，消费点数、换职业或离开前关闭。继续吗？").arg(s.who.name,className(z.id)).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
+  editing=false;controls();
+  if(!yes||!allowLive()||!checkRealm()||!s.heartbeat()||s.classProgress().id!=z.id||s.classProgress().total!=z.total)return;
+  traitMode=true;rate=v;
+  if(!s.boost(v)){stopXP();note.setText("职业进度未稳定或已到上限。请核对职业后再试。");}
+  controls();
+ }
  int rate=1;QElapsedTimer clock;QString speed;
  bool adding()const{return tabs.currentIndex()==1;}
  void updateXP(){
   bool on=rate>1;
-  xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
-  xpButton.setEnabled((on||allowLive())&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!on&&!busy&&!editing);
+  auto z=ready&&!busy&&!misses?s.classProgress():Live::Progress{};
+  traitText.setText(z.id?QString("%1 · 职业洞察  当前 %2  /  累计 %3  ·  %4 ×").arg(className(z.id)).arg(z.current).arg(z.total).arg(traitMode?rate:1):"职业洞察 · 等待装备职业武器或重新扫描");
+  if(traitMode&&z.id){
+   const auto &b=s.insight;
+   if(z.total>b.before)traitText.setText(traitText.text()+" · 等待同步");
+   else if(b.extra)traitText.setText(traitText.text()+QString(" · 上次 +%1，补发 %2").arg(b.earned).arg(b.extra));
+  }
+  traitButton.setText(traitMode?"关闭职业倍率":"启用职业倍率");
+  traitRate.setEnabled(!on&&!busy&&!editing);
+  traitButton.setEnabled(!busy&&!editing&&(traitMode||(!on&&z.id&&allowLive())));
+  xpButton.setText(on&&!traitMode?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
+  xpButton.setEnabled(!traitMode&&(on||allowLive())&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!on&&!busy&&!editing);
   bool available=selected.contains("digest")&&!busy&&!editing&&!on;
   backup.setEnabled(available);restore.setEnabled(available&&backed&&!ready);
   restore.setToolTip(!backed?"请先手动备份当前角色":"请先返回标题主菜单或关闭游戏");
   if(!ready||busy){reading.setText("尚未连接");return;}
   QString text=lastXP<0?"存档经验未确认":QString("存档经验 %1").arg(lastXP);
   if(gain>0)text+=QString(" · 较上次 +%1").arg(gain);
-  reading.setText(text+QString(" · %1 ×").arg(rate));
+  reading.setText(text+QString(" · %1 ×").arg(traitMode?1:rate));
  }
  void stopXP(){
-  int failed=s.resetXP(rate);rate=1;updateXP();
+  int failed=traitMode?s.clearInsight(rate):s.resetXP(rate);traitMode=false;rate=1;updateXP();
   if(failed)QMessageBox::warning(this,"未完全恢复","部分倍率字段未能复原，请退出国度重新进入后核对。");
  }
  void toggleXP(){
@@ -554,7 +585,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.2.2");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.0");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -597,6 +628,9 @@ struct App:QWidget{
    note.setText("仅显示上次自动保存的经验，增量按两次读数计算。升级或跨多次奖励时请以游戏为准。");
   });
   connect(&xpButton,&QPushButton::clicked,this,[this]{toggleXP();});
+  l=line();l->addWidget(&traitText);l->addStretch();for(int r:{2,3,5,10})traitRate.addItem(QString("%1 ×").arg(r),r);
+  l->addWidget(&traitRate);l->addWidget(&traitButton);
+  connect(&traitButton,&QPushButton::clicked,this,[this]{toggleTrait();});
   grid.setColumnCount(5);grid.setHorizontalHeaderLabels({"物品名称","分类","当前数量","上限","数量地址样本"});grid.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);grid.setColumnWidth(4,175);grid.verticalHeader()->setDefaultSectionSize(34);grid.verticalHeader()->hide();grid.setSelectionBehavior(QAbstractItemView::SelectRows);grid.setSelectionMode(QAbstractItemView::SingleSelection);grid.setShowGrid(false);grid.setAlternatingRowColors(true);grid.setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(&grid,1);
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);
   note.setWordWrap(true);note.setMinimumHeight(48);note.setObjectName("note");note.setText("进入单人国度后自动识别角色和背包。请选择已有物品，再输入目标数量。修改可能随游戏自动保存。");main->addWidget(&note);
@@ -639,7 +673,7 @@ struct App:QWidget{
  }
  void begin(){
   reset();clock.start();busy=true;controls();misses=0;
-  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=0;
+  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=0;
   status.setText("正在只读定位");note.setText("正在核对版本、角色和背包。请留在同一国度，进度见上方。");
   s.matching=s.verified=0;int id=0;watcher.setFuture(QtConcurrent::run([this,id]{s.locate(id);}));
  }
@@ -659,6 +693,7 @@ struct App:QWidget{
  void tick(){
   if(busy){bar.setValue(s.progress);return;}if(!ready)return;
   if(!s.alive()||!s.heartbeat()){
+   if(traitMode)stopXP();
    ++misses;
    if(!s.alive()||misses>=3)detachLive();else controls();
    return;
@@ -672,7 +707,7 @@ struct App:QWidget{
    return;
   }
   bagMisses=0;
-  if(rate>1&&(!allowLive()||!s.enableXP(rate))){stopXP();note.setText("实时状态变化，已停止倍率。");}
+  if(rate>1&&(!allowLive()||!(traitMode?s.boost(rate):s.enableXP(rate)))){stopXP();note.setText("状态变化，已停止倍率，请核对实际点数。不会自动补写。");}
   controls();if(editing)return;
   QString summary;int seen=0;bool update=false;
   for(auto &[id,g]:cur.groups)for(auto &r:g.rows){
@@ -734,6 +769,8 @@ int main(int argc,char**argv){QApplication app(argc,argv);app.setStyle("Fusion")
   for(int j=0;j<4;j++){
    Sleep(750);if(!w.s.heartbeat())return 4;
    w.populate();auto snap=w.s.sample();
+   auto cls=w.s.classProgress();
+   out<<"class "<<cls.id<<" "<<cls.current<<" "<<cls.total<<" "<<w.s.insight.classes.size()<<"\n";
    out<<w.s.who.name<<" "<<w.s.balance()<<" "<<snap.copies<<" "<<w.entries.size()<<"\n";
    if(w.grid.rowCount()!=w.entries.size()||snap.copies<4)return 5;
    int i=0;for(auto c:w.entries){
