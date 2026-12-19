@@ -4,7 +4,7 @@
 #define main guiMain
 #include "CarryPlus.cpp"
 #undef main
-int qMain(int argc,char**argv){
+int main(int argc,char**argv){
  QApplication app(argc,argv);
  QTemporaryDir dir;App w;
  QTextStream t(stdout);
