@@ -53,7 +53,7 @@
   if(busy||editing||QApplication::activeModalWidget())return;
   QString game;DWORD pid=gamePid(&game);
   if(pid!=linked){
-   reset();linked=pid;retryAt=0;
+   reset();s.closeWrite();linked=pid;retryAt=0;
    if(pid){
     selected={};backed=false;role.clear();role.addItem("等待识别");snapshot.clear();source.clear();
     bindPath(game,{});

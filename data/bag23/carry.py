@@ -11,20 +11,32 @@ def locate():
 def header(s):
  v=s.v
  offset=3+(v[2]>>3)+8
- check(bool(s.name) and v[2]&7==2 and v[offset+45:offset+50]==bytes.fromhex('dc00000000'),'不支持的角色格式')
+ # All 50 bytes belong to the appearance, including the last five.
+ check(bool(s.name) and v[2]&7==2 and offset+50<len(v),'不支持的角色格式')
  return offset+50
 def count(n):
- check(16<=n<=2047)
+ check(0<=n<=2047,'背包记录数超出支持范围')
+ if n<16:return bytes([n*8+2])
  return bytes([(n%16)*8+130,n//16])
 def scan(s):
  v=s.v
  h=header(s)
- n=(v[h]-130)//8+16*v[h+1]
- check(count(n)==v[h:h+2])
- p=h+2;rows=[]
+ size=2 if v[h]&128 else 1
+ check(h+size<=len(v),'背包计数不完整')
+ n=(v[h]&127)>>3
+ if size==2:n+=16*v[h+1]
+ check(count(n)==v[h:h+size],'背包计数格式不兼容')
+ p=h+size;rows=[]
  for i in range(n):
-  check(p+68<=len(v) and v[p+53]==1 and v[p+62:p+64] in (b'\0\0',b'\x01\x42'),'未知物品结构，未写入')
-  end=p+(156 if v[p+62] else 68)
+  msg=f'第 {i+1} 条物品结构不兼容'
+  check(p+68<=len(v),msg)
+  flag,tag=v[p+23:p+25]
+  check((flag,tag) in ((0,0),(1,4)) or (flag==1 and tag<128 and tag&7==2),msg)
+  # Each optional entry precedes the fixed tail and occupies 12 bytes.
+  tail=p+12*(tag>>3)
+  check(tail+68<=len(v) and v[tail+53]==1 and v[tail+62:tail+64] in (b'\0\0',b'\x01\x42'),msg)
+  end=tail+(156 if v[tail+62] else 68)
+  check(end<=len(v),msg)
   rows.append(v[p:end]);p=end
  check(v[p:p+3]==b'\2\2\2','背包尾部不匹配')
  return rows,p
@@ -33,8 +45,10 @@ def add(original,key,n):
  check(key in catalog and type(n)==int and 0<n<=catalog[key][2],'物品或数量不正确')
  gid=bytes.fromhex(key)
  check(not any(row[:8]==gid for row in rows),'该物品已持有，请使用原有数量修改功能')
- check(len(rows)<2047)
- stamp=max(r[54:62] for r in rows) if len(set(r[54:62] for r in rows))==1 else max((r[54:62] for r in rows),key=lambda x:int.from_bytes(x,'little'))
+ check(16<=len(rows)<2047,'当前背包记录数暂不支持新增')
+ stamps=[r[54:62] for r in rows if len(r) in (68,156)]
+ check(stamps,'没有可核对的普通物品')
+ stamp=max(stamps,key=lambda x:int.from_bytes(x,'little'))
  seed=secrets.randbelow(2147483646)+1
  while any(u(row,11)==seed for row in rows):seed=secrets.randbelow(2147483646)+1
  record=gid+b'\0\1\1'+struct.pack('<IIi',seed,n,-1)+bytes(30)+b'\1'+stamp+b'\0\0'+b'\xff'*4
@@ -54,24 +68,40 @@ def apply(key,n,digest):
  check(path.read_bytes()==buf,'回读不一致，勿重复提交')
  return dict(result=sha(buf))
 
+def statistics(v,end):
+ # The preceding sections vary with inventory and character progression.
+ # Only accept a unique reward block followed by the attribute table.
+ marker=struct.pack('<4I',1,1,3,6)+bytes(24)
+ hits=[]
+ pos=v.find(marker,end+36)
+ while pos>=0:
+  i=pos-36
+  if (i>=end+36 and v[i-36:i-16]==bytes(20) and v[i-12:i-8]==bytes(4)
+      and v[i-4:i]==bytes(4) and v[i+8:i+20]==bytes(12)
+      and v[i+24:i+36]==bytes(12) and 0<u(v,i+20)<10000
+      and u(v,i)<10000000 and u(v,i+4)<=99999999):
+   hits.append(i)
+  pos=v.find(marker,pos+1)
+ if len(hits)!=1:return {}
+ i=hits[0]
+ return dict(saveXP=u(v,i),saveCoins=u(v,i+4))
+
 def show(path=None):
  path=path or locate()
  raw=path.read_bytes()
  s=Save(raw);rows,end=scan(s)
- # The optional statistics block is only recognized for the tested layout.
- v=s.v;i=end+6827;stats={}
- if (len(v)>=i+48 and v[i-16:i-8]==bytes.fromhex('70006c0000000000')
-     and v[i+8:i+20]==bytes(12) and u(v,i+20)==1
-     and u(v,i)<10000000 and u(v,i+4)<=99999999):
-  stats={'saveXP':u(v,i),'saveCoins':u(v,i+4)}
+ stats=statistics(s.v,end)
  owned={r[:8].hex() for r in rows}
  return dict(**stats,path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 def discover():
- profiles=[]
+ profiles=[];failures=[]
  for p in account_folder().glob('Character_*.cerimal'):
   if not p.parent.parent.name.isdigit() or p.resolve()!=p or not p.is_file():continue
   try:profiles.append(show(p))
-  except Exception:continue
+  except Exception as e:
+   failures.append(str(e) if type(e)==ValueError and len(str(e))<60 else type(e).__name__)
+ if not profiles:
+  return dict(profiles=[],error=f'有 {len(failures)} 个角色解析失败。首个原因为 {failures[0]}' if failures else '当前 Steam 账号的 36823 目录中没有角色文件')
  return dict(profiles=profiles)
 
 def manual(cmd):
