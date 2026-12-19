@@ -193,6 +193,23 @@ struct Live{
   if(!wh||!alive()||bags.empty()||items.value(r.id).locked||!rd(addr-8,v,sizeof v)||q(v+404)!=bags.first().owner||q(v+12)!=r.id||d(v)!=r.seed||d(v+4)>1||d(v+8)!=I(r.count)||goal<1||goal==I(r.count)||goal>I(items.value(r.id).cap))return false;
   SIZE_T n=0;return WriteProcessMemory(wh,(void*)addr,&goal,4,&n)&&n==4;
  }
+ // Alternative to the fixed tick test: require two advancing intervals
+ // and a unique entity corroborated by inventory and component pages.
+ atomic<int> corroborated{0};
+ U alternateOwner=0;
+ struct Observation{U addr,owner,first,second,last;};
+ static U verifyGroup(const vector<Observation>& observations,QList<Hero>& group){
+  group.clear();U owner=0,oldest=0,newest=0;QSet<U> used;
+  for(const auto &o:observations){
+   if(!o.owner||!o.first||o.second<=o.first||o.last<=o.second||
+      o.second-o.first>=65536*4||o.last-o.second>=65536*4)continue;
+   if((owner&&owner!=o.owner)||used.contains(o.addr))return 0;
+   owner=o.owner;used.insert(o.addr);
+   oldest=oldest?min(oldest,o.last):o.last;newest=max(newest,o.last);
+   group<<Hero{o.addr,o.last};
+  }
+  return group.size()>=3&&group.size()<=20&&newest-oldest<65536?owner:0;
+ }
  void locate(int idx){
   QFile f(":/live.json");if(!f.open(QFile::ReadOnly)){error="配置错误";return;}auto config=QJsonDocument::fromJson(f.readAll()).object();
   auto list=config["items"].toObject();for(auto k:list.keys()){auto a=list[k].toArray();items.insert(q(QByteArray::fromHex(k.toLatin1())),{a[0].toString(),a[1].toString(),a[2].toInt(),a[3].toString(),a.size()>4&&a[4].toBool()});}
@@ -244,6 +261,7 @@ struct Live{
   progress=20;
   sort(masks.begin(),masks.end());masks.erase(unique(masks.begin(),masks.end()),masks.end());
   map<U,QByteArray> fingerprints;
+  QList<U> exact;
   WalletSet candidates;wallet={};vector<Hero> cand;
   map<U,vector<U>> owners,heads;
   constexpr U block=1024*1024;
@@ -256,9 +274,13 @@ struct Live{
      const char*p=b.data()+i;U val=q(p);
      if((val==masks.front()||(masks.size()>1&&binary_search(masks.begin()+1,masks.end(),val)))&&i+40<z){
       U addr=a+off+i-16;char tmp[156];
-      if(rd(addr-88,tmp,sizeof tmp)&&q(tmp+56)>0&&q(tmp+32)<=262144){
+      if(rd(addr-88,tmp,sizeof tmp)&&q(tmp+56)>0){
        QByteArray fingerprint(tmp+88,50);
-       if(bySkin.count(fingerprint)){cand.push_back({addr,q(tmp+56)});fingerprints[addr]=fingerprint;}
+       if(bySkin.count(fingerprint)){
+        if(exact.size()>=2048){error="角色特征匹配过多";return;}
+        exact<<addr;fingerprints[addr]=fingerprint;
+        if(q(tmp+32)<=262144)cand.push_back({addr,q(tmp+56)});
+       }
       }
      }
      if(!(i%64)&&val>>60==8&&I(val)>0&&I(val)<1000000&&(i+1312>z||classPage(p)||statPage(p)))heads[val].push_back(a+off+i);
@@ -292,10 +314,35 @@ struct Live{
    moving=max(moving.load(),advanced);
    if(sampleHeroes.size()>heroes.size())heroes=sampleHeroes;
   }
+  if(heroes.size()<3&&!exact.empty()&&!cancel){
+   progress=91;
+   auto readRecord=[&](U addr,U &owner)->U{
+    char v[156];U entity=0;
+    if(!rd(addr-3248,&entity,8)||!entity||(owner&&owner!=entity)||
+       !rd(addr-88,v,sizeof v)||q(v)!=65536||memcmp(v+88,fingerprints[addr].constData(),50))return 0;
+    auto it=owners.find(entity);
+    if(it==owners.end()||it->second.size()<12)return 0;
+    owner=entity;return q(v+56);
+   };
+   vector<Observation> samples;
+   for(auto addr:exact){
+    Observation obs{addr,0,0,0,0};obs.first=readRecord(addr,obs.owner);
+    if(obs.first)samples.push_back(obs);
+   }
+   corroborated=int(samples.size());
+   if(samples.size()>=3){
+    Sleep(350);for(auto &o:samples)o.second=readRecord(o.addr,o.owner);
+    Sleep(350);for(auto &o:samples)o.last=readRecord(o.addr,o.owner);
+    QList<Hero> group;
+    alternateOwner=verifyGroup(samples,group);
+    if(alternateOwner)heroes=group;
+   }
+  }
   activeCount=heroes.size();
   for(auto r:heroes)latest=max(latest,r.time);
   if(heroes.empty()){
-   if(cand.empty())error="未发现匹配的角色特征，请核对游戏版本和当前存档。";
+   if(exact.empty())error="未发现匹配的角色特征，请核对游戏版本和当前存档。";
+   else if(cand.empty())error="角色归属核对失败，请导出诊断报告。";
    else if(!moving)error="角色计时未推进，请切回游戏并保持运行。";
    else error="角色计时步长不匹配，请导出诊断报告。";
    return;
@@ -356,6 +403,9 @@ struct Live{
   }
   bags=best;
   if(!bags.empty())findInsight(heads[bags.first().owner]);
+  if(alternateOwner&&(bags.empty()||bags.first().owner!=alternateOwner||insight.owner!=alternateOwner||insight.classes.size()<8)){
+   bags.clear();error="角色与背包归属不一致，请重新识别。";return;
+  }
   if(!bags.empty()){
    U owner=bags.first().owner;
    wallet=chooseWallet(candidates,owner);
@@ -378,6 +428,10 @@ struct Live{
  }
  bool heartbeat(){
   U newest=0;int good=0;for(auto &r:heroes){
+   if(alternateOwner){
+    U current=0;
+    if(!rd(r.a-3248,&current,8)||current!=alternateOwner)return false;
+   }
    char v[156];if(!rd(r.a-88,v,sizeof v)||memcmp(v+88,who.skin.constData(),50))continue;
    U now=q(v+56);
    if(now<r.time||now-r.time>65536*12||!now)continue;
@@ -546,6 +600,7 @@ struct App:QWidget{
   if(n<18)return "校验版本文件";
   if(n<20)return "准备扫描";
   if(n<86)return "扫描角色和物品";
+  if(n==91)return "复核角色和背包归属";
   if(n<92)return "匹配活动角色";
   if(n<100)return "核对背包和余额";
   return "扫描完成";
@@ -562,7 +617,7 @@ struct App:QWidget{
   if(ready)return;
   QString why=s.error;
   // Never include raw exceptions or arbitrary paths in the diagnostic record.
-  const QStringList reasons={"未发现匹配的角色特征","角色计时未推进","角色计时步长不匹配","运行组件缺失","无法启动内置运行环境","游戏构建不兼容","读取游戏文件权限不足","找不到游戏配置文件","存档读取组件启动失败","回读超时","没有可用的本地版本目录","角色文件解析失败","版本目录中没有角色文件","未找到唯一可读的游戏进程","无法核对游戏路径","版本不匹配","未识别角色","扫描中止","检测到多个活动角色","角色特征相同","旧国度与新国度的背包无法区分","没有找到足够一致的背包记录","配置错误"};
+  const QStringList reasons={"角色特征匹配过多","角色归属核对失败","角色与背包归属不一致","未发现匹配的角色特征","角色计时未推进","角色计时步长不匹配","运行组件缺失","无法启动内置运行环境","游戏构建不兼容","读取游戏文件权限不足","找不到游戏配置文件","存档读取组件启动失败","回读超时","没有可用的本地版本目录","角色文件解析失败","版本目录中没有角色文件","未找到唯一可读的游戏进程","无法核对游戏路径","版本不匹配","未识别角色","扫描中止","检测到多个活动角色","角色特征相同","旧国度与新国度的背包无法区分","没有找到足够一致的背包记录","配置错误"};
   QString reason="扫描中断或进程变化";
   for(const auto &tag:reasons)if(why.startsWith(tag)){reason=tag;break;}
   if(why.startsWith("已解析"))reason="没有匹配的活动角色";
@@ -572,8 +627,8 @@ struct App:QWidget{
  }
  QString reportText()const{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
-  return QString("CarryPlus 1.3.2 / 36823\n状态  %1\n扫描  %2\n本地目录 %3  解析角色 %4  解析失败 %5\n上次失败  %6\n候选 %7  计时推进 %8  活动 %9  读取失败块 %10\n")
-   .arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描")).arg(s.folders.load()).arg(s.parsed.load()).arg(s.failed.load()).arg(failure.isEmpty()?QString("无"):failure).arg(s.candidatesFound.load()).arg(s.moving.load()).arg(s.activeCount.load()).arg(s.blocksMissed.load());
+  return QString("CarryPlus 1.3.3 / 36823\n状态  %1\n扫描  %2\n本地目录 %3  解析角色 %4  解析失败 %5\n上次失败  %6\n候选 %7  计时推进 %8  活动 %9  读取失败块 %10  归属候选 %11\n")
+   .arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描")).arg(s.folders.load()).arg(s.parsed.load()).arg(s.failed.load()).arg(failure.isEmpty()?QString("无"):failure).arg(s.candidatesFound.load()).arg(s.moving.load()).arg(s.activeCount.load()).arg(s.blocksMissed.load()).arg(s.corroborated.load());
  }
  void exportReport(){
   auto dir=QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
@@ -675,7 +730,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.2");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.3");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -766,7 +821,7 @@ struct App:QWidget{
  }
  void begin(){
   reset();clock.start();busy=true;controls();misses=0;
-  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
+  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.alternateOwner=0;s.corroborated=0;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
   status.setText("正在只读定位");note.setText("正在核对版本、角色和背包。请留在同一国度，进度见上方。");
   s.matching=s.verified=0;int id=0;watcher.setFuture(QtConcurrent::run([this,id]{s.locate(id);}));
  }
