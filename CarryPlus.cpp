@@ -137,7 +137,7 @@ struct Live{
  U latest=0;
  atomic<int> matchesFound{0},bagPages{0},bagCopies{0},timestamps{0},classPages{0},anchors{0};
  atomic<bool> inventoryOnly{false};
- atomic<int> partial{0},recent{0};
+ atomic<int> partial{0},recent{0},issue{0};
  atomic<int> candidatesFound{0},moving{0},activeCount{0},blocksMissed{0};
  atomic<int> progress{0},folders{0},parsed{0},failed{0};
  atomic<bool> cancel{false};
@@ -295,7 +295,7 @@ struct Live{
   else{
    auto result=carryCall({{"action","discover"}});
    profiles=result["profiles"].toArray();
-   partial=result["partial"].toInt();recent=result["latest"].toInt();
+   issue=result["issue"].toInt();partial=result["partial"].toInt();recent=result["latest"].toInt();
    folders=result["folders"].toInt();parsed=profiles.size();failed=result["failed"].toInt();
    for(auto header:result["headers"].toArray())profiles.append(header);
    if(profiles.isEmpty())error=result["error"].toString("未找到兼容角色");
@@ -739,7 +739,7 @@ struct App:QWidget{
  QProgressBar bar;
  QLabel scanLine,previous;
  int attempts=0;
- QString failure,lastFailureStats;
+ QString failure,lastFailureStats,menuResult="未操作";
  qint64 elapsedMs=0;
  static QString stage(int n){
   if(n<8)return "读取构建和本地角色";
@@ -775,7 +775,9 @@ struct App:QWidget{
  }
  QString scanStats()const{
   const QStringList stages={"无","文件读取失败","文件校验或角色头失败","背包解析失败","部分背包可识别","完整解析","名称编码失败","时间相同无法区分"};
-  return QString("本地目录 %1  解析角色 %2  解析失败 %3  部分解析 %4  最近角色文件 %5\n"
+  auto issue=s.issue.load();
+  QString detail=issue>0?QString("最近异常背包 · 第 %1 条记录未通过校验\n").arg(issue):issue<0?"最近异常背包 · 尾部未通过校验\n":"";
+  return detail+QString("本地目录 %1  解析角色 %2  解析失败 %3  部分解析 %4  最近角色文件 %5\n"
                  "候选 %6  计时推进 %7  活动 %8  读取失败块 %9  归属候选 %10\n"
                  "物品匹配 %11  背包记录组 %12  一致副本 %13  时间记录 %14  职业记录 %15  独立物品 %16\n")
    .arg(s.folders.load()).arg(s.parsed.load()).arg(s.failed.load()).arg(s.partial.load()).arg(stages.value(s.recent.load(),"未知"))
@@ -786,8 +788,8 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.4.1 / 36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
-   +scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
+  return QString("CarryPlus 1.4.2 / 36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+   +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
   auto dir=QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
@@ -889,7 +891,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.4.1");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.4.2");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -980,7 +982,7 @@ struct App:QWidget{
  }
  void begin(){
   reset();clock.start();busy=true;controls();misses=0;
-  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.direct=false;s.liveItems=false;s.xpDetected=false;s.walletDetected=false;s.alternateOwner=0;s.corroborated=0;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.inventoryOnly=false;s.matchesFound=0;s.bagPages=0;s.bagCopies=0;s.timestamps=0;s.classPages=0;s.anchors=0;s.partial=0;s.recent=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
+  s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.direct=false;s.liveItems=false;s.xpDetected=false;s.walletDetected=false;s.alternateOwner=0;s.corroborated=0;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.inventoryOnly=false;s.matchesFound=0;s.bagPages=0;s.bagCopies=0;s.timestamps=0;s.classPages=0;s.anchors=0;s.partial=0;s.issue=0;s.recent=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
   status.setText("正在只读定位");note.setText("正在核对版本、角色和背包。请留在同一国度，进度见上方。");
   s.matching=s.verified=0;int id=0;watcher.setFuture(QtConcurrent::run([this,id]{s.locate(id);}));
  }

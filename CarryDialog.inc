@@ -4,7 +4,7 @@ void carryMenu(QString initial={}){
  if(ready||(s.alive()&&s.heartbeat())){QMessageBox::information(this,"请先返回主菜单","检测到角色仍在国度中。请先返回标题主菜单，等待保存完成。");return;}
  auto data=carryCall({{"action","read"}});
  if(!data.contains("error")&&(data["name"]!=selected["name"]||data["skin"]!=selected["skin"])){QMessageBox::warning(this,"角色变化","请进入单人国度等待重新识别");return;}
- if(data.contains("error")){QMessageBox::warning(this,"无法读取角色",data["error"].toString());return;}
+ if(data.contains("error")){menuResult="读取未通过";QMessageBox::warning(this,"无法读取角色",data["error"].toString());return;}
  QFile file(":/live.json");if(!file.open(QFile::ReadOnly))return;
  auto all=QJsonDocument::fromJson(file.readAll()).object()["items"].toObject();
  QDialog dlg(this);dlg.setWindowTitle("随身背包 · 所选角色");dlg.resize(700,570);
@@ -49,10 +49,10 @@ void carryMenu(QString initial={}){
   if(linked!=gamePid()||ready||(s.alive()&&s.heartbeat())){dlg.reject();return;}
   add.setEnabled(false);
   auto res=carryCall({{"action",change?"quantity":"add"},{"key",key},{"amount",qty.value()},{"digest",data["digest"]},{"mainmenu",true}});
+  menuResult=res.contains("error")?QString("未确认完成，请先重新读取"):QString("%1已回读 · 记录数 %2 → %3").arg(change?"数量修改":"新增").arg(res["before"].toInt()).arg(res["after"].toInt());
   if(res.contains("error"))QMessageBox::warning(&dlg,"请核对角色文件",res["error"].toString());
-  else QMessageBox::information(&dlg,"角色文件已回读",operation+"，已回读。请重新进入原国度核对。");
+  else QMessageBox::information(&dlg,"角色文件已回读",operation+"。"+menuResult+"。请重新进入原国度核对，选择旧云端进度会撤销本地新增。");
   dlg.accept();
  });
  dlg.exec();
 }
-

@@ -33,8 +33,18 @@ def record_end(v,p,i):
  check(p+68<=len(v),msg)
  flag,tag=v[p+23:p+25]
  check((flag,tag) in ((0,0),(1,4)) or (flag==1 and tag<128 and tag&7==2),msg)
- # Each optional entry precedes the fixed tail and occupies 12 bytes.
- tail=p+12*(tag>>3)
+ # 36823 stores two counted lists. Displayed effects (including fusion
+ # bonuses), rarity and unused sockets do not determine their lengths.
+ affix_bytes=12*(tag>>3)
+ gem_offset=p+25+affix_bytes
+ check(gem_offset<len(v),msg+'（附魔记录截断）')
+ gems=v[gem_offset]
+ check(gems in (0,2,4,10,18,26,34) and (flag or gems==0),msg+'（镶嵌记录标记）')
+ tail=p+affix_bytes+20*(gems>>3)
+ check(tail+68<=len(v),msg+'（镶嵌记录截断）')
+ for slot in range(gems>>3):
+  start=gem_offset+1+slot*20
+  check(any(v[start+12:start+20]),msg+'（镶嵌物品为空）')
  check(tail+68<=len(v) and v[tail+53]==1 and v[tail+62:tail+64] in (b'\0\0',b'\x01\x42'),msg)
  end=tail+(156 if v[tail+62] else 68)
  check(end<=len(v),msg)
@@ -55,7 +65,8 @@ def add(original,key,n):
  gid=bytes.fromhex(key)
  check(not any(row[:8]==gid for row in rows),'该物品已持有，请使用原有数量修改功能')
  check(0<len(rows)<2047,'当前背包记录数暂不支持新增')
- stamps=[r[54:62] for r in rows if len(r) in (68,156)]
+ # A variable-length equipment record can also be exactly 156 bytes.
+ stamps=[r[54:62] for r in rows if len(r) in (68,156) and r[23:26]==bytes(3)]
  check(stamps,'没有可核对的普通物品')
  stamp=max(stamps,key=lambda x:int.from_bytes(x,'little'))
  seed=secrets.randbelow(2147483646)+1
@@ -72,7 +83,10 @@ def add(original,key,n):
  s.v=v[:h]+count(len(rows)+1)+v[h+len(count(len(rows))):p]+record+v[p:]
  buf=s.edit({},None)
  back=Save(buf);new,end=scan(back)
- check(new[:-1]==rows and new[-1]==record and back.v[end:]==v[p:] and back.v[:header(s)]==v[:header(s)])
+ check(len(new)==len(rows)+1 and new[-1]==record,'新增物品回读不一致')
+ for i,old in enumerate(rows):
+  check(new[i]==old,f'第 {i+1} 条原物品回读不一致，已取消')
+ check(back.v[end:]==v[p:] and back.v[:header(s)]==v[:header(s)],'角色其余数据回读不一致，已取消')
  check(back.meta.replace(buf[back.i+20:back.i+28],original[s.i+20:s.i+28])==s.meta)
  return buf
 def editable(rows):
@@ -102,7 +116,7 @@ def apply(key,n,digest,replace=False):
  def guard():check(locate()==path and path.read_bytes()==raw,'角色正在自动保存，已取消')
  time.sleep(1.5);guard();atomic(path,buf,guard)
  check(path.read_bytes()==buf,'回读不一致，勿重复提交')
- return dict(result=sha(buf))
+ return dict(result=sha(buf),before=inventory_start(Save(raw))[0],after=inventory_start(Save(buf))[0])
 
 def statistics(v,end):
  # The preceding sections vary with inventory and character progression.
@@ -159,7 +173,7 @@ def live_suffix(s,rows):
 
 def discover():
  folders=save_folders()
- profiles=[];headers=[];failed=0;partial=0;recent=[]
+ profiles=[];headers=[];failed=0;partial=0;recent=[];issues=[]
  for folder in folders:
   for p in folder.glob('Character_*.cerimal'):
    stamp=0;state=1
@@ -175,6 +189,7 @@ def discover():
     try:
      rows,end=scan(s,prefix=rows)
     except ValueError:
+     issues.append((stamp,len(rows)+1 if len(rows)<inventory_start(s)[0] else -1))
      # Use confirmed identifiers only. Unknown data never goes to the writer.
      rows.extend(live_suffix(s,rows))
      if len({(r[:8],u(r,11)) for r in rows if u(r,11)})<4:raise
@@ -194,7 +209,7 @@ def discover():
  recent.sort(reverse=True)
  latest=recent[0][1] if recent else 0
  if len(recent)>1 and recent[0][0]==recent[1][0]:latest=7
- result=dict(profiles=profiles,headers=headers,folders=len(folders),failed=failed,partial=partial,latest=latest)
+ result=dict(profiles=profiles,headers=headers,folders=len(folders),failed=failed,partial=partial,latest=latest,issue=max(issues,default=(0,0))[1])
  if not profiles:
   result['error']='没有可用的本地版本目录' if not folders else ('角色文件解析失败' if failed else '版本目录中没有角色文件')
  return result
