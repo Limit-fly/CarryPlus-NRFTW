@@ -473,11 +473,11 @@ struct App:QWidget{
   int n=ready&&!busy&&!misses?s.balance():-1;
   purse.setText(!ready?"余额未连接":n<0?"余额未确认":("当前 "+price(n)));
   if(n>=0&&!initialized){gold.setValue(n/10000);silver.setValue(n/100%100);copper.setValue(n%100);initialized=true;}
-  lastBalance=n;coinBtn.setEnabled(allowLive()&&n>=0&&!busy&&!editing&&rate==1);
+  lastBalance=n;coinBtn.setEnabled(allowLive()&&n>=0&&!busy&&!editing&&!anyRate());
  }
  void coins(){
   int old=lastBalance,target=amountOf(gold.value(),silver.value(),copper.value());
-  if(!allowLive()||editing||busy||misses||rate>1||old<0||s.balance()!=old){note.setText("余额有变化，请等待读数稳定。");return;}
+  if(!allowLive()||editing||busy||misses||anyRate()||old<0||s.balance()!=old){note.setText("余额有变化，请等待读数稳定。");return;}
   if(!target||target==old){note.setText("请输入不同的目标余额，至少保留 1 铜。");return;}
   editing=true;controls();
   bool confirmed=QMessageBox::question(this,"核对当前余额",QString("%1\n游戏当前余额应为 %2\n目标总额为 %3\n\n请核对游戏显示。仅限单人国度，期间请勿买卖。余额不符请取消。确认修改？").arg(s.who.name,price(old),price(target)),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
@@ -511,21 +511,24 @@ struct App:QWidget{
  QTabBar tabs;QComboBox xpRate;QPushButton xpButton{"启用经验倍率"};QLabel reading{"经验未连接"},amount{"目标数量"};
  int lastXP=-1,gain=0;
  QLabel traitText;QPushButton traitButton{"启用职业倍率"};QComboBox traitRate;
- bool traitMode=false;
+ int traitFactor=1;
+ bool anyRate()const{return rate>1||traitFactor>1;}
+ void stopTrait(){s.clearInsight();traitFactor=1;updateXP();}
+ void stopBoth(){if(traitFactor>1)stopTrait();if(rate>1)stopXP();}
  QString className(int id)const{
   static const QStringList names=QString("无 掠夺者 割喉者 剑斗士 牧师 鞭笞者 驱魔人 炎术师 冰霜法师 驭雷者 蛮兵 守护者 圣骑士 圣殿骑士 神秘 刺客 幽魂 龙骑兵 女巫 诡术师 蛇使 狂战士 野蛮人 枪骑兵 弓箭手 游侠 旧法师 哨兵 神射手 军阀 骑士 圣战骑士 旧咒卫 刀锋大师 预言者 死灵法师 朝圣者 僧人 苦行者 柔术师 瘟疫使者 旧炎术师 塞利姆").split(' ');
   return names.value(id);
  }
  void toggleTrait(){
-  if(traitMode){stopXP();return;}
-  if(!allowLive()||editing||rate!=1)return;
+  if(traitFactor>1){stopTrait();return;}
+  if(!allowLive()||editing||busy)return;
   auto z=s.classProgress();if(!z.id)return;
   int v=traitRate.currentData().toInt();editing=true;controls();
   bool yes=QMessageBox::question(this,"确认职业倍率",QString("%1 · %2 · 职业洞察 %3 倍\n仅限私人单人国度。稳定后补发额外点数，可能随游戏保存。请先备份，消费点数、换职业或离开前关闭。继续吗？").arg(s.who.name,className(z.id)).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
   editing=false;controls();
   if(!yes||!allowLive()||!checkRealm()||!s.heartbeat()||s.classProgress().id!=z.id||s.classProgress().total!=z.total)return;
-  traitMode=true;rate=v;
-  if(!s.boost(v)){stopXP();note.setText("职业进度未稳定或已到上限。请核对职业后再试。");}
+  traitFactor=v;
+  if(!s.boost(v)){stopTrait();note.setText("职业进度未稳定或已到上限。请核对职业后再试。");}
   controls();
  }
  int rate=1;QElapsedTimer clock;QString speed;
@@ -533,27 +536,27 @@ struct App:QWidget{
  void updateXP(){
   bool on=rate>1;
   auto z=ready&&!busy&&!misses?s.classProgress():Live::Progress{};
-  traitText.setText(z.id?QString("%1 · 职业洞察  当前 %2  /  累计 %3  ·  %4 ×").arg(className(z.id)).arg(z.current).arg(z.total).arg(traitMode?rate:1):"职业洞察 · 等待装备职业武器或重新扫描");
-  if(traitMode&&z.id){
+  traitText.setText(z.id?QString("%1 · 职业洞察  当前 %2  /  累计 %3  ·  %4 ×").arg(className(z.id)).arg(z.current).arg(z.total).arg(traitFactor):"职业洞察 · 等待装备职业武器或重新扫描");
+  if(traitFactor>1&&z.id){
    const auto &b=s.insight;
    if(z.total>b.before)traitText.setText(traitText.text()+" · 等待同步");
    else if(b.extra)traitText.setText(traitText.text()+QString(" · 上次 +%1，补发 %2").arg(b.earned).arg(b.extra));
   }
-  traitButton.setText(traitMode?"关闭职业倍率":"启用职业倍率");
-  traitRate.setEnabled(!on&&!busy&&!editing);
-  traitButton.setEnabled(!busy&&!editing&&(traitMode||(!on&&z.id&&allowLive())));
-  xpButton.setText(on&&!traitMode?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
-  xpButton.setEnabled(!traitMode&&(on||allowLive())&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!on&&!busy&&!editing);
-  bool available=selected.contains("digest")&&!busy&&!editing&&!on;
+  traitButton.setText(traitFactor>1?"关闭职业倍率":"启用职业倍率");
+  traitRate.setEnabled(traitFactor==1&&!busy&&!editing);
+  traitButton.setEnabled(!busy&&!editing&&(traitFactor>1||(z.id&&allowLive())));
+  xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
+  xpButton.setEnabled((on||allowLive())&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!anyRate()&&!busy&&!editing);
+  bool available=selected.contains("digest")&&!busy&&!editing&&!anyRate();
   backup.setEnabled(available);restore.setEnabled(available&&backed&&!ready);
   restore.setToolTip(!backed?"请先手动备份当前角色":"请先返回标题主菜单或关闭游戏");
   if(!ready||busy){reading.setText("尚未连接");return;}
   QString text=lastXP<0?"存档经验未确认":QString("存档经验 %1").arg(lastXP);
   if(gain>0)text+=QString(" · 较上次 +%1").arg(gain);
-  reading.setText(text+QString(" · %1 ×").arg(traitMode?1:rate));
+  reading.setText(text+QString(" · %1 ×").arg(rate));
  }
  void stopXP(){
-  int failed=traitMode?s.clearInsight(rate):s.resetXP(rate);traitMode=false;rate=1;updateXP();
+  int failed=s.resetXP(rate);rate=1;updateXP();
   if(failed)QMessageBox::warning(this,"未完全恢复","部分倍率字段未能复原，请退出国度重新进入后核对。");
  }
  void toggleXP(){
@@ -585,7 +588,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.0");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.3.1");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -599,7 +602,7 @@ struct App:QWidget{
   role.addItem(selected.value("name").toString("等待识别"));
   l=line();l->addWidget(&backup);l->addWidget(&restore);l->addWidget(&snapshot);l->addWidget(&source);l->addStretch();l->addWidget(&realmStatus);l->addWidget(&localOnly);
   localOnly.setToolTip("仅在私人单人国度勾选，检测到本次本地自动保存后才开放实时修改。切换后重新确认。");
-  connect(&localOnly,&QCheckBox::toggled,this,[this](bool on){if(!on&&rate>1)stopXP();controls();});
+  connect(&localOnly,&QCheckBox::toggled,this,[this](bool on){if(!on)stopBoth();controls();});
   connect(&backup,&QPushButton::clicked,this,[this]{manual(false);});
   connect(&restore,&QPushButton::clicked,this,[this]{manual(true);});
   l=line();l->addWidget(&role);l->addWidget(&scan);l->addWidget(&reload);search.setPlaceholderText("搜索名称");l->addWidget(&search,1);kind.addItems({"全部物品","所有食物","熟食","饮品","口粮","食材","制作","强化","种植","宝石","余烬","供品","药剂与消耗品","投掷物","扩展材料","食材与料理","其他（只读）"});l->addWidget(&kind);
@@ -649,7 +652,7 @@ struct App:QWidget{
  void reset(){
   realmFile.clear();pairedAt=sessionStart=0;bagMisses=0;realmStatus.setText("等待国度");
   {QSignalBlocker lock(&localOnly);localOnly.setChecked(false);}
-  lastXP=selected["saveXP"].toInt(-1);gain=0;initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;if(rate>1)stopXP();entries.clear();grid.setRowCount(0);status.setText("未连接");bar.setValue(0);info.clear();select();
+  lastXP=selected["saveXP"].toInt(-1);gain=0;initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;stopBoth();entries.clear();grid.setRowCount(0);status.setText("未连接");bar.setValue(0);info.clear();select();
  }
  int index()const{int n=grid.currentRow();return n>=0&&n<entries.size()&&!grid.isRowHidden(n)?n:-1;}
  void controls(){
@@ -693,7 +696,7 @@ struct App:QWidget{
  void tick(){
   if(busy){bar.setValue(s.progress);return;}if(!ready)return;
   if(!s.alive()||!s.heartbeat()){
-   if(traitMode)stopXP();
+   if(traitFactor>1)stopTrait();
    ++misses;
    if(!s.alive()||misses>=3)detachLive();else controls();
    return;
@@ -707,7 +710,9 @@ struct App:QWidget{
    return;
   }
   bagMisses=0;
-  if(rate>1&&(!allowLive()||!(traitMode?s.boost(rate):s.enableXP(rate)))){stopXP();note.setText("状态变化，已停止倍率，请核对实际点数。不会自动补写。");}
+  if(anyRate()&&!allowLive()){stopBoth();note.setText("连接状态变化，两种倍率均已关闭。");}
+  if(rate>1&&!s.enableXP(rate)){stopXP();note.setText("经验字段变化，已关闭普通经验倍率。");}
+  if(traitFactor>1&&!s.boost(traitFactor)){stopTrait();note.setText("职业状态变化，已关闭职业倍率，请核对实际点数。");}
   controls();if(editing)return;
   QString summary;int seen=0;bool update=false;
   for(auto &[id,g]:cur.groups)for(auto &r:g.rows){
@@ -751,7 +756,7 @@ struct App:QWidget{
   if(!yes||!allowLive()||!checkRealm()||!s.heartbeat()){editing=false;controls();return;}
   apply(c,goal);
  }
- void closeEvent(QCloseEvent *e)override{s.cancel=true;watcher.waitForFinished();if(rate>1)stopXP();e->accept();}
+ void closeEvent(QCloseEvent *e)override{s.cancel=true;watcher.waitForFinished();stopBoth();e->accept();}
 };
 int main(int argc,char**argv){QApplication app(argc,argv);app.setStyle("Fusion");
  bool test=app.arguments().contains("--check")||app.arguments().contains("--audit");

@@ -81,7 +81,10 @@
   if(b.seen!=z.total){b.seen=z.total;b.quiet.restart();return true;}
   if(b.quiet.elapsed()<650||!consistent(z))return b.quiet.elapsed()<12000;
   int extra=min(60000-z.total,delta*(factor-1));
+  // A concurrent XP multiplier owns the existing write handle until reset.
+  bool keep=wh!=nullptr;
   if(!extra||!writable())return false;
+  auto cleanup=qScopeGuard([&]{if(!keep)closeWrite();});
   I from=I(z.current)|(I(z.total)<<16);
   I to=I(z.current+extra)|(I(z.total+extra)<<16);
   // Advance the baseline first. A partial write stops the session, never retry it.
@@ -93,11 +96,14 @@
    if(now==to)continue;
    if(now!=from||!WriteProcessMemory(wh,(void*)(a+72+16*z.id),&to,4,&n)||n!=4)return false;
   }
-  closeWrite();
-  if(!consistent({z.id,b.baseCurrent,b.before}))return false;
+  // The game can copy an older frame during settlement. Only re-read here.
+  for(int attempt=0;!consistent({z.id,b.baseCurrent,b.before});++attempt){
+   if(attempt>=25||!alive())return false;
+   Sleep(10);
+  }
   b.earned=delta;b.extra=extra;
   return true;
  }
- int clearInsight(int){
-  insight.active=0;closeWrite();return 0;
+ void clearInsight(){
+  insight.active=0;
  }

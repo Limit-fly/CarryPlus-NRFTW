@@ -65,7 +65,7 @@
   if(!ready&&QDateTime::currentMSecsSinceEpoch()>=retryAt)begin();
  }
  void manual(bool recover){
-  if(busy||editing||rate!=1||!selected.contains("digest")||linked!=gamePid())return;
+  if(busy||editing||anyRate()||!selected.contains("digest")||linked!=gamePid())return;
   if(recover&&(ready||!backed||(s.alive()&&s.heartbeat()))){note.setText("恢复前请先回标题主菜单，等待保存完成。");return;}
   auto state=carryCall(request("status"));showBackup(state);
   if(state.contains("error")||(recover&&!backed)){note.setText(state["error"].toString("未找到有效的手动备份。"));return;}
