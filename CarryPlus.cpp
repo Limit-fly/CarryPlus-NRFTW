@@ -540,6 +540,9 @@ struct App:QWidget{
 #include "CarryDialog.inc"
  void apply(Choice c,int goal){
   editing=true;controls();auto name=s.items[c.id].name;
+  if(s.who.required==3&&s.sample().copies<9){
+   editing=false;controls();note.setText("初始背包副本不足，暂不写入。请回标题后点「随身背包」保存目标总数。");return;
+  }
   int n=sendOne(s,c,goal);
   if(!n){editing=false;note.setText("没有写入。请检查背包数量、权限和连接，刷新后再试。");controls();return;}
   status.setText("等待回读");note.setText("请暂时不要使用或移动这组物品。");
@@ -551,7 +554,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.2.1");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.2.2");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -573,7 +576,7 @@ struct App:QWidget{
   for(auto*spin:{&gold,&silver,&copper}){spin->setMinimumWidth(100);l->addWidget(spin);}
   gold.setSuffix(" 金");silver.setSuffix(" 银");copper.setSuffix(" 铜");l->addWidget(&coinBtn);connect(&coinBtn,&QPushButton::clicked,this,[this]{coins();});
   bar.setFixedHeight(3);bar.setTextVisible(false);bar.setValue(0);main->addWidget(&bar);
-  l=line();tabs.addTab("背包数量");tabs.addTab("材料增加");tabs.setExpanding(false);l->addWidget(&tabs);auto carry=new QPushButton("随身新增 · 主菜单");l->addWidget(carry);connect(carry,&QPushButton::clicked,this,[this]{carryMenu();});l->addStretch();
+  l=line();tabs.addTab("背包数量");tabs.addTab("材料增加");tabs.setExpanding(false);l->addWidget(&tabs);auto carry=new QPushButton("随身背包 · 主菜单");l->addWidget(carry);connect(carry,&QPushButton::clicked,this,[this]{carryMenu();});l->addStretch();
   l->addWidget(&skipQuantity);
   skipQuantity.setToolTip("仅针对背包数量和已有材料的增加。取消勾选即可恢复确认提示。");
   skipQuantity.setChecked(QSettings("CarryPlus","NRFTW36823").value("skipQuantityConfirm",false).toBool());
@@ -581,7 +584,7 @@ struct App:QWidget{
    QSettings("CarryPlus","NRFTW36823").setValue("skipQuantityConfirm",skip);
   });
   l=line();reading.setObjectName("status");l->addWidget(&reading);l->addStretch();for(int r:{2,3,5,10})xpRate.addItem(QString("%1 ×").arg(r),r);l->addWidget(&xpRate);l->addWidget(&xpButton);
-  connect(&tabs,&QTabBar::currentChanged,this,[this]{amount.setText(adding()?"增加数量":"目标数量");if(ready)populate();note.setText(adding()?"新增未持有物品请返回主菜单，再点「随身新增」。＊ 为暂译，部分仅存在于资源中。":"选择已有物品后填写目标数量。");});
+  connect(&tabs,&QTabBar::currentChanged,this,[this]{amount.setText(adding()?"增加数量":"目标数量");if(ready)populate();note.setText(adding()?"新增未持有物品请返回主菜单，再点「随身背包」。＊ 为暂译，部分仅存在于资源中。":"选择已有物品后填写目标数量。");});
   auto verifyXP=new QPushButton("核对存档经验");l->addWidget(verifyXP);
   connect(verifyXP,&QPushButton::clicked,this,[this]{
    if(busy||editing||!ready||misses)return;

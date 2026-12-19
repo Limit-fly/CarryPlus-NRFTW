@@ -7,20 +7,21 @@ void carryMenu(QString initial={}){
  if(data.contains("error")){QMessageBox::warning(this,"无法读取角色",data["error"].toString());return;}
  QFile file(":/live.json");if(!file.open(QFile::ReadOnly))return;
  auto all=QJsonDocument::fromJson(file.readAll()).object()["items"].toObject();
- QDialog dlg(this);dlg.setWindowTitle("随身背包新增 · 所选角色");dlg.resize(700,570);
+ QDialog dlg(this);dlg.setWindowTitle("随身背包 · 所选角色");dlg.resize(700,570);
  QVBoxLayout ly(&dlg);ly.setContentsMargins(20,18,20,20);ly.setSpacing(12);
  auto head=new QLabel(QString("%1    /    角色文件中有 %2 组物品").arg(data["name"].toString()).arg(data["count"].toInt()));head->setObjectName("title");ly.addWidget(head);
- ly.addWidget(new QLabel("仅列出未持有物品。回主菜单后使用，每次新增一组，重新进入原国度生效。"));
+ ly.addWidget(new QLabel("未持有物品可新增。小背包的可修改物品标有当前数量，填写目标总数。"));
  QLineEdit term;term.setPlaceholderText("搜索中文名称、分类或英文名");ly.addWidget(&term);
  QTableWidget list(0,3);list.setHorizontalHeaderLabels({"名称","分类","单组上限"});list.verticalHeader()->hide();
  list.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);list.setColumnWidth(1,150);
  list.setSelectionBehavior(QAbstractItemView::SelectRows);list.setSelectionMode(QAbstractItemView::SingleSelection);
  list.setEditTriggers(QAbstractItemView::NoEditTriggers);list.setAlternatingRowColors(true);list.setShowGrid(false);ly.addWidget(&list,1);
+ auto editable=data["editable"].toObject();
  auto owned=data["held"].toArray();
  for(auto k:all.keys()){
-  if(owned.contains(k))continue;
+  if(owned.contains(k)&&!editable.contains(k))continue;
   int i=list.rowCount();list.insertRow(i);auto a=all[k].toArray();
-  auto name=new QTableWidgetItem(a[0].toString()+(a.size()>4&&a[4].toBool()?" ＊":""));name->setData(Qt::UserRole,k);name->setToolTip(a[3].toString());list.setItem(i,0,name);
+  auto name=new QTableWidgetItem(a[0].toString()+(editable.contains(k)?QString("（已有 %1）").arg(editable[k].toInt()):QString())+(a.size()>4&&a[4].toBool()?" ＊":""));name->setData(Qt::UserRole,k);name->setToolTip(a[3].toString());list.setItem(i,0,name);
   list.setItem(i,1,new QTableWidgetItem(a[1].toString()));list.setItem(i,2,new QTableWidgetItem(QString::number(a[2].toInt())));
  }
  list.sortItems(0);
@@ -32,7 +33,7 @@ void carryMenu(QString initial={}){
  auto update=[&]{add.setEnabled(!key.isEmpty()&&safe.isChecked());};
  connect(&safe,&QCheckBox::toggled,&dlg,update);
  connect(&list,&QTableWidget::currentCellChanged,&dlg,[&](int i){key.clear();if(i>=0&&!list.isRowHidden(i)){
-  key=list.item(i,0)->data(Qt::UserRole).toString();choice.setText(list.item(i,0)->text());qty.setRange(1,list.item(i,2)->text().toInt());qty.setValue(1);
+  key=list.item(i,0)->data(Qt::UserRole).toString();choice.setText(list.item(i,0)->text());qty.setRange(1,list.item(i,2)->text().toInt());qty.setValue(editable.value(key).toInt(1));add.setText(editable.contains(key)?"保存目标总数":"直接新增一次");
  }else choice.setText("请选择物品");update();});
  connect(&term,&QLineEdit::textChanged,&dlg,[&](QString filter){
   list.setCurrentCell(-1,-1);
@@ -41,12 +42,15 @@ void carryMenu(QString initial={}){
  term.setText(initial);
  connect(&add,&QPushButton::clicked,&dlg,[&]{
   if(key.isEmpty()||!safe.isChecked())return;
-  if(QMessageBox::question(&dlg,"单次新增",QString("只更新当前已识别的角色文件，不自动备份，新增 %1 × %2。\n请保持在标题主菜单，直到完成。继续吗？").arg(choice.text()).arg(qty.value()),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+  bool change=editable.contains(key);
+  if(change&&editable[key].toInt()==qty.value()){QMessageBox::information(&dlg,"数量相同","请填写不同的目标总数。");return;}
+  auto operation=change?QString("将 %1 的总数改为 %2").arg(choice.text()).arg(qty.value()):QString("新增 %1 × %2").arg(choice.text()).arg(qty.value());
+  if(QMessageBox::question(&dlg,"核对角色与数量",QString("%1\n%2。不会自动备份。请留在标题菜单直到完成。继续吗？").arg(data["name"].toString(),operation),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
   if(linked!=gamePid()||ready||(s.alive()&&s.heartbeat())){dlg.reject();return;}
   add.setEnabled(false);
-  auto res=carryCall({{"action","add"},{"key",key},{"amount",qty.value()},{"digest",data["digest"]},{"mainmenu",true}});
+  auto res=carryCall({{"action",change?"quantity":"add"},{"key",key},{"amount",qty.value()},{"digest",data["digest"]},{"mainmenu",true}});
   if(res.contains("error"))QMessageBox::warning(&dlg,"请核对角色文件",res["error"].toString());
-  else QMessageBox::information(&dlg,"角色文件已回读",QString("%1 × %2 已写入。请重新进入原国度核对。不会自动重复。").arg(choice.text()).arg(qty.value()));
+  else QMessageBox::information(&dlg,"角色文件已回读",operation+"，已回读。请重新进入原国度核对。");
   dlg.accept();
  });
  dlg.exec();

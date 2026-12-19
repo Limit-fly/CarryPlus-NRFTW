@@ -45,24 +45,51 @@ def add(original,key,n):
  check(key in catalog and type(n)==int and 0<n<=catalog[key][2],'物品或数量不正确')
  gid=bytes.fromhex(key)
  check(not any(row[:8]==gid for row in rows),'该物品已持有，请使用原有数量修改功能')
- check(16<=len(rows)<2047,'当前背包记录数暂不支持新增')
+ check(0<len(rows)<2047,'当前背包记录数暂不支持新增')
  stamps=[r[54:62] for r in rows if len(r) in (68,156)]
  check(stamps,'没有可核对的普通物品')
  stamp=max(stamps,key=lambda x:int.from_bytes(x,'little'))
  seed=secrets.randbelow(2147483646)+1
  while any(u(row,11)==seed for row in rows):seed=secrets.randbelow(2147483646)+1
  record=gid+b'\0\1\1'+struct.pack('<IIi',seed,n,-1)+bytes(30)+b'\1'+stamp+b'\0\0'+b'\xff'*4
- check(len(record)==68 and any(r[8:11]==record[8:11] and r[19:54]==record[19:54] and r[62:]==record[62:] for r in rows))
- s.v=v[:header(s)]+count(len(rows)+1)+v[header(s)+2:p]+record+v[p:]
+ def compatible(r):
+  if len(r)!=68 or r[19:54]!=record[19:54]:return False
+  if r[8:11]==record[8:11] and r[62:]==record[62:]:return True
+  # The starter soup has seed zero and a fixed quick slot. Never copy that slot.
+  return (r[:10]==bytes.fromhex('3ccb2a158653570f0001') and r[10] in (0,1) and not u(r,11)
+          and r[62:]==bytes.fromhex('00001a000000'))
+ check(len(record)==68 and any(map(compatible,rows)),'未找到可核对的物品格式，请先拾取一种普通材料并保存')
+ h=header(s)
+ s.v=v[:h]+count(len(rows)+1)+v[h+len(count(len(rows))):p]+record+v[p:]
  buf=s.edit({},None)
  back=Save(buf);new,end=scan(back)
  check(new[:-1]==rows and new[-1]==record and back.v[end:]==v[p:] and back.v[:header(s)]==v[:header(s)])
  check(back.meta.replace(buf[back.i+20:back.i+28],original[s.i+20:s.i+28])==s.meta)
  return buf
-def apply(key,n,digest):
+def editable(rows):
+ if len(rows)>=16:return {}
+ ids=[r[:8].hex() for r in rows]
+ return {k:u(r,15) for k,r in zip(ids,rows)
+         if k in catalog and ids.count(k)==1 and len(r)==68 and r[8:10]==bytes([0,1])
+         and r[10] in (0,1) and r[19:54]==bytes([255])*4+bytes(30)+bytes([1])
+         and 0<u(r,15)<=catalog[k][2]}
+
+def quantity(raw,key,n):
+ s=Save(raw);rows,end=scan(s);allowed=editable(rows)
+ check(key in allowed and type(n)==int and 0<n<=catalog[key][2] and n!=allowed[key],'请核对物品和目标数量')
+ i=next(i for i,r in enumerate(rows) if r[:8].hex()==key)
+ offset=end-sum(map(len,rows[i:]))+15
+ check(u(s.v,offset)==allowed[key])
+ s.v=s.v[:offset]+struct.pack('<I',n)+s.v[offset+4:]
+ buf=s.edit({},None)
+ back=Save(buf);after,tail=scan(back)
+ check(back.v==s.v and tail==end and editable(after).get(key)==n)
+ return buf
+
+def apply(key,n,digest,replace=False):
  path=locate();raw=path.read_bytes()
  check(sha(raw)==digest,'存档有变化，请刷新')
- buf=add(raw,key,n)
+ buf=(quantity if replace else add)(raw,key,n)
  def guard():check(locate()==path and path.read_bytes()==raw,'角色正在自动保存，已取消')
  time.sleep(1.5);guard();atomic(path,buf,guard)
  check(path.read_bytes()==buf,'回读不一致，勿重复提交')
@@ -92,7 +119,7 @@ def show(path=None):
  s=Save(raw);rows,end=scan(s)
  stats=statistics(s.v,end)
  owned={r[:8].hex() for r in rows}
- return dict(**stats,path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
+ return dict(**stats,editable=editable(rows),path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 def discover():
  profiles=[];failures=[]
  for p in account_folder().glob('Character_*.cerimal'):
@@ -148,6 +175,7 @@ if __name__=='__main__':
   elif x.get('action')=='discover':result=discover()
   elif x.get('action') in ('status','backup','restore'):result=manual(x)
   elif x.get("action")=="add" and x.get('mainmenu') is True:result=apply(x['key'],x['amount'],x['digest'])
+  elif x.get("action")=="quantity" and x.get('mainmenu') is True:result=apply(x['key'],x['amount'],x['digest'],True)
   else:raise ValueError("无效操作")
  except Exception as e:result=dict(error=str(e) or type(e).__name__)
  sys.stdout.buffer.write(json.dumps(result).encode())
