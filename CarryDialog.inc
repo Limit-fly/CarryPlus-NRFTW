@@ -1,20 +1,9 @@
-static QJsonObject carryCall(QJsonObject cmd){
- QProcess p;
- auto base=QCoreApplication::applicationDirPath()+"/data/bag23";
- p.setWorkingDirectory(base);
- p.start(QStandardPaths::findExecutable("python.exe"),{"-I","-B","-X","utf8",base+"/carry.py"});
- if(!p.waitForStarted(3000))return {{"error","无法启动本机 Python"}};
- p.write(QJsonDocument(cmd).toJson(QJsonDocument::Compact));p.closeWriteChannel();
- if(!p.waitForFinished(15000)){p.kill();p.waitForFinished();return {{"error","回读超时，请重新查看角色文件，勿重复提交"}};}
- auto result=QJsonDocument::fromJson(p.readAllStandardOutput()).object();
- if(result.isEmpty())return {{"error","未取得有效结果，勿重复提交。"+QString::fromUtf8(p.readAllStandardError()).right(240)}};
- return result;
-}
 void carryMenu(QString initial={}){
+ if(selected.isEmpty()||!gamePid()||gamePid()!=linked){QMessageBox::information(this,"等待识别","请先进入单人国度识别角色，再返回主菜单。");return;}
  if(busy||editing||rate!=1){QMessageBox::information(this,"暂时不能新增","请先停止经验倍率并等待定位结束。");return;}
- if(ready&&s.heartbeat()){QMessageBox::information(this,"请先返回主菜单","检测到角色仍在国度中。请先返回标题主菜单，等待保存完成。");return;}
+ if(ready||(s.alive()&&s.heartbeat())){QMessageBox::information(this,"请先返回主菜单","检测到角色仍在国度中。请先返回标题主菜单，等待保存完成。");return;}
  auto data=carryCall({{"action","read"}});
- if(!data.contains("error")&&(data["name"]!=selected["name"]||data["skin"]!=selected["skin"])){QMessageBox::warning(this,"角色变化","请重新启动并选择角色");return;}
+ if(!data.contains("error")&&(data["name"]!=selected["name"]||data["skin"]!=selected["skin"])){QMessageBox::warning(this,"角色变化","请进入单人国度等待重新识别");return;}
  if(data.contains("error")){QMessageBox::warning(this,"无法读取角色",data["error"].toString());return;}
  QFile file(":/live.json");if(!file.open(QFile::ReadOnly))return;
  auto all=QJsonDocument::fromJson(file.readAll()).object()["items"].toObject();
@@ -38,7 +27,7 @@ void carryMenu(QString initial={}){
  QCheckBox safe("已回到主菜单、保存完成，且对应背包有空位。＊ 标记物品仅供测试。");ly.addWidget(&safe);
  QHBoxLayout row;ly.addLayout(&row);QLabel choice("请选择物品");row.addWidget(&choice,1);
  QSpinBox qty;qty.setRange(1,1);qty.setMinimumWidth(110);row.addWidget(&qty);
- QPushButton add("备份并新增一次");add.setObjectName("save");add.setEnabled(false);row.addWidget(&add);
+ QPushButton add("直接新增一次");add.setObjectName("save");add.setEnabled(false);row.addWidget(&add);
  QString key;
  auto update=[&]{add.setEnabled(!key.isEmpty()&&safe.isChecked());};
  connect(&safe,&QCheckBox::toggled,&dlg,update);
@@ -52,11 +41,12 @@ void carryMenu(QString initial={}){
  term.setText(initial);
  connect(&add,&QPushButton::clicked,&dlg,[&]{
   if(key.isEmpty()||!safe.isChecked())return;
-  if(QMessageBox::question(&dlg,"单次新增",QString("只更新 所选角色 的角色文件，新增 %1 × %2。\n请保持在标题主菜单，直到完成。继续吗？").arg(choice.text()).arg(qty.value()),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+  if(QMessageBox::question(&dlg,"单次新增",QString("只更新当前已识别的角色文件，不自动备份，新增 %1 × %2。\n请保持在标题主菜单，直到完成。继续吗？").arg(choice.text()).arg(qty.value()),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+  if(linked!=gamePid()||ready||(s.alive()&&s.heartbeat())){dlg.reject();return;}
   add.setEnabled(false);
   auto res=carryCall({{"action","add"},{"key",key},{"amount",qty.value()},{"digest",data["digest"]},{"mainmenu",true}});
   if(res.contains("error"))QMessageBox::warning(&dlg,"请核对角色文件",res["error"].toString());
-  else QMessageBox::information(&dlg,"角色文件已回读",QString("%1 × %2 已写入。请重新进入原国度核对。不会自动重复。\n备份保存在\n%3").arg(choice.text()).arg(qty.value()).arg(res["backup"].toString()));
+  else QMessageBox::information(&dlg,"角色文件已回读",QString("%1 × %2 已写入。请重新进入原国度核对。不会自动重复。").arg(choice.text()).arg(qty.value()));
   dlg.accept();
  });
  dlg.exec();

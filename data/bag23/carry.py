@@ -49,18 +49,14 @@ def apply(key,n,digest):
  path=locate();raw=path.read_bytes()
  check(sha(raw)==digest,'存档有变化，请刷新')
  buf=add(raw,key,n)
- folder=Path(os.environ['LOCALAPPDATA'])/'CarryPlus'/'backups'/path.parent.parent.name/path.stem;folder.mkdir(exist_ok=True,parents=True)
- backup=folder/(datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')+'.cerimal')
- with backup.open('xb') as f:
-  f.write(raw);f.flush();os.fsync(f.fileno())
- check(backup.read_bytes()==raw)
  def guard():check(locate()==path and path.read_bytes()==raw,'角色正在自动保存，已取消')
  time.sleep(1.5);guard();atomic(path,buf,guard)
  check(path.read_bytes()==buf,'回读不一致，勿重复提交')
- return dict(backup=str(backup),result=sha(buf))
+ return dict(result=sha(buf))
 
-def show():
- raw=locate().read_bytes()
+def show(path=None):
+ path=path or locate()
+ raw=path.read_bytes()
  s=Save(raw);rows,end=scan(s)
  # The optional statistics block is only recognized for the tested layout.
  v=s.v;i=end+6827;stats={}
@@ -69,11 +65,58 @@ def show():
      and u(v,i)<10000000 and u(v,i+4)<=99999999):
   stats={'saveXP':u(v,i),'saveCoins':u(v,i+4)}
  owned={r[:8].hex() for r in rows}
- return dict(**stats,name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
+ return dict(**stats,path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows if r[:8].hex() in catalog],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
+def discover():
+ profiles=[]
+ for p in base.glob('*/36823/Character_*.cerimal'):
+  if not p.parent.parent.name.isdigit() or p.resolve()!=p or not p.is_file():continue
+  try:profiles.append(show(p))
+  except Exception:continue
+ return dict(profiles=profiles)
+
+def manual(cmd):
+ p=locate()
+ raw=p.read_bytes()
+ current=Save(raw)
+ identity='/'.join(p.parts[-3:])
+ check(current.name==cmd['name'] and current.v[header(current)-50:header(current)].hex()==cmd['skin'],'角色已变化，请重新识别')
+ dst=Path(os.environ['LOCALAPPDATA'])/'CarryPlus'/'manual'/p.parent.parent.name/p.parent.name/(p.stem+'.snapshot')
+ check(dst.resolve()==dst,'备份路径异常')
+ def load():
+  payload=dst.read_bytes()
+  meta,data=payload.split(b'\n',1)
+  check(meta==identity.encode()+b':'+sha(data).encode(),'备份损坏或角色不匹配')
+  saved=Save(data)
+  check(saved.name==current.name and saved.v[header(saved)-50:header(saved)]==current.v[header(current)-50:header(current)],'备份与角色不符')
+  return data
+ def guard():
+  check(locate()==p and p.read_bytes()==raw,'角色正在保存，请稍后重试')
+ def status():
+  return dict(exists=dst.exists(),digest=sha(raw),stamp=datetime.datetime.fromtimestamp(dst.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S') if dst.exists() else '')
+ if cmd['action']=='status':
+  info=status()
+  try:info['snapshot']=sha(load())
+  except (ValueError,OSError,IndexError,struct.error):info['snapshot']=''
+  return info
+ check(sha(raw)==cmd['digest'],'存档已变化，请重新确认')
+ if cmd['action']=='backup':
+  check(not dst.exists() or cmd.get('overwrite') is True,'已有手动备份，请确认覆盖')
+  atomic(dst,identity.encode()+b':'+sha(raw).encode()+b'\n'+raw,guard)
+  check(load()==raw,'备份回读失败')
+ else:
+  check(cmd['action']=='restore' and cmd.get('mainmenu') is True and dst.is_file(),'没有手动备份或未返回主菜单')
+  data=load()
+  check(sha(data)==cmd.get('snapshot'),'备份已变化，请重新确认')
+  time.sleep(1);guard();atomic(p,data,guard)
+  check(p.read_bytes()==data,'恢复回读失败')
+ return dict(snapshot=sha(load()),stamp=status()['stamp'])
+
 if __name__=='__main__':
  try:
   x=json.loads(sys.stdin.buffer.read().decode('utf8'))
   if x.get("action")=="read":result=show()
+  elif x.get('action')=='discover':result=discover()
+  elif x.get('action') in ('status','backup','restore'):result=manual(x)
   elif x.get("action")=="add" and x.get('mainmenu') is True:result=apply(x['key'],x['amount'],x['digest'])
   else:raise ValueError("无效操作")
  except Exception as e:result=dict(error=str(e) or type(e).__name__)
