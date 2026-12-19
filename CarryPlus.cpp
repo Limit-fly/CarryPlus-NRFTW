@@ -481,8 +481,14 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.1.1");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36823  /  1.1.2");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
+  setStyleSheet(styleSheet()+R"(
+   QCheckBox { spacing: 7px; }
+   QCheckBox::indicator:unchecked { width: 12px; height: 12px; border: 1px solid #a2bfd5; border-radius: 3px; background: #203343; }
+   QCheckBox::indicator:unchecked:hover { border-color: #8ce2c4; background: #30546a; }
+   QCheckBox:checked { color: #8ce2c4; }
+  )");
   auto main=new QVBoxLayout(this);main->setContentsMargins(22,18,22,18);main->setSpacing(12);
   auto line=[&](){auto l=new QHBoxLayout;main->addLayout(l);return l;};
   auto l=line();auto title=new QLabel("实时背包   /   PLUS · 金币");title->setObjectName("title");l->addWidget(title);l->addStretch();l->addWidget(&info);status.setObjectName("status");l->addWidget(&status);
