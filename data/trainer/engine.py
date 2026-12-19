@@ -2,7 +2,7 @@ import json, os, sys, datetime, tempfile, struct, hashlib
 from pathlib import Path
 import zstandard as z
 from hash64 import xx
-import re, winreg
+import re
 game=Path(os.environ['CARRY_GAME'])
 data=game.parent/'NoRestForTheWicked_Data'
 metadata=data/'il2cpp_data/Metadata/global-metadata.dat'
@@ -25,16 +25,16 @@ def resolve_root():
  if len(names)!=1:raise ValueError('游戏中的存档目录不唯一，已停止')
  return Path(os.environ['USERPROFILE'])/'AppData/LocalLow/Moon Studios/NoRestForTheWicked'/names.pop(),str(version)
 base,build=resolve_root()
-def account_folder():
- try:
-  with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Valve\Steam\ActiveProcess') as key:
-   account=winreg.QueryValueEx(key,'ActiveUser')[0]
- except OSError:
-  account=0
- if not account:raise ValueError('未确认 Steam 登录账号，请登录后重试')
- folder=base/str(76561197960265728+account)/build
- if not folder.is_dir() or folder.resolve()!=folder:raise ValueError('当前版本与 Steam 账号下没有可用存档')
- return folder
+def save_folders():
+ # Only consider the running build's local root. Never follow redirected profiles.
+ if not base.is_dir() or base.resolve()!=base:return []
+ folders=[]
+ for parent in [base,*base.iterdir()]:
+  folder=parent/build
+  try:
+   if folder.is_dir() and folder.resolve()==folder:folders.append(folder)
+  except (OSError,RuntimeError):continue
+ return folders
 with metadata.open("rb") as stream:
  stream.seek(16588680)
  dictionary=stream.read(112640)

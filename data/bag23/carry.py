@@ -2,11 +2,11 @@ import sys, time, secrets, shutil
 from pathlib import Path
 root=Path(__file__).resolve().parent
 sys.path.insert(0,str(root.parent/'trainer'))
-from engine import Save,account_folder,check,atomic,sha,u,json,os,struct,datetime
+from engine import Save,save_folders,check,atomic,sha,u,json,os,struct,datetime
 catalog=json.loads((root/'live.json').read_text(encoding='utf8'))['items']
 def locate():
  path=Path(os.environ['CARRY_FILE'])
- check(path.is_absolute() and path.resolve()==path and path.is_file() and path.parent==account_folder() and path.match('Character_*.cerimal'),'请选择 36823 角色文件')
+ check(path.is_absolute() and path.resolve()==path and path.is_file() and path.parent in save_folders() and path.match('Character_*.cerimal'),'请选择 36823 角色文件')
  return path
 def header(s):
  v=s.v
@@ -121,15 +121,18 @@ def show(path=None):
  owned={r[:8].hex() for r in rows}
  return dict(**stats,editable=editable(rows),path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 def discover():
- profiles=[];failures=[]
- for p in account_folder().glob('Character_*.cerimal'):
-  if not p.parent.parent.name.isdigit() or p.resolve()!=p or not p.is_file():continue
-  try:profiles.append(show(p))
-  except Exception as e:
-   failures.append(str(e) if type(e)==ValueError and len(str(e))<60 else type(e).__name__)
+ folders=save_folders()
+ profiles=[];failed=0
+ for folder in folders:
+  for p in folder.glob('Character_*.cerimal'):
+   try:
+    if p.resolve()!=p or not p.is_file():continue
+    profiles.append(show(p))
+   except Exception:failed+=1
+ result=dict(profiles=profiles,folders=len(folders),failed=failed)
  if not profiles:
-  return dict(profiles=[],error=f'有 {len(failures)} 个角色解析失败。首个原因为 {failures[0]}' if failures else '当前 Steam 账号的 36823 目录中没有角色文件')
- return dict(profiles=profiles)
+  result['error']='没有可用的本地版本目录' if not folders else ('角色文件解析失败' if failed else '版本目录中没有角色文件')
+ return result
 
 def manual(cmd):
  p=locate()
