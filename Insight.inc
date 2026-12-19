@@ -21,8 +21,8 @@
   return d(p+1308)<=1;
  }
  void findInsight(const vector<U>&refs){
-  insight={};if(bags.empty()||heroes.empty())return;
-  U owner=bags.first().owner;
+  insight={};if(!alternateOwner||heroes.empty())return;
+  U owner=alternateOwner;
   for(auto h:heroes){U v=0;if(!rd(h.a-3248,&v,8)||v!=owner)return;}
   insight.owner=owner;
   char v[1312];
@@ -31,12 +31,16 @@
    if(classPage(v))insight.classes<<a;
    if(statPage(v))insight.stats<<a;
   }
-  auto grouped=[](const QList<U>& list,U stride){
-   if(list.size()<8||list.size()>12)return false;
+  auto grouped=[](const QList<U>& list,U stride,int minimum=8){
+   if(list.size()<minimum||list.size()>12)return false;
    for(U a:list)if((a-list.first())%stride||a-list.first()>stride*32)return false;
    return true;
   };
-  if(!grouped(insight.classes,760*8)||!grouped(insight.stats,1256*8)||insight.stats.size()!=insight.classes.size())insight={};
+  // A verified active entity can have seven class pages and no matching stat pages.
+  // Keep the original paired-page requirement for legacy discovery.
+  if(direct){
+   if(!grouped(insight.classes,760*8,7)||!consistent(classProgress()))insight={};
+  }else if(!grouped(insight.classes,760*8)||!grouped(insight.stats,1256*8)||insight.stats.size()!=insight.classes.size())insight={};
  }
  struct Progress{int id=0,current=0,total=0;};
  Progress classProgress()const{
@@ -56,7 +60,7 @@
  // incomplete frame sets never count as income.
  bool consistent(Progress z)const{
   char v[816];
-  if(!z.id||bags.empty()||bags.first().owner!=insight.owner)return false;
+  if(!z.id||!insight.owner||(alternateOwner?alternateOwner!=insight.owner:(bags.empty()||bags.first().owner!=insight.owner)))return false;
   for(const auto &hero:heroes){
    U owner=0;if(!rd(hero.a-3248,&owner,8)||owner!=insight.owner)return false;
   }
@@ -69,7 +73,7 @@
  bool boost(int factor){
   if(factor!=2&&factor!=3&&factor!=5&&factor!=10)return false;
   auto z=classProgress();auto &b=insight;
-  if(!z.id||bags.empty()||bags.first().owner!=b.owner)return false;
+  if(!z.id||!b.owner||(alternateOwner?alternateOwner!=b.owner:(bags.empty()||bags.first().owner!=b.owner)))return false;
   if(!b.active){
    if(!consistent(z)||z.total>=60000)return false;
    b.active=z.id;b.before=b.seen=z.total;b.baseCurrent=z.current;

@@ -159,7 +159,7 @@ def live_suffix(s,rows):
 
 def discover():
  folders=save_folders()
- profiles=[];failed=0;partial=0;recent=[]
+ profiles=[];headers=[];failed=0;partial=0;recent=[]
  for folder in folders:
   for p in folder.glob('Character_*.cerimal'):
    stamp=0;state=1
@@ -186,12 +186,15 @@ def discover():
      state=5
     profiles.append(profile)
    except UnicodeError:state=6;failed+=1
-   except Exception:failed+=1
+   except Exception:
+    failed+=1
+    if state==3:
+     headers.append(dict(name=s.name,path=str(p),skin=s.v[h-50:h].hex(),partial=True,headerOnly=True))
    recent.append((stamp,state))
  recent.sort(reverse=True)
  latest=recent[0][1] if recent else 0
  if len(recent)>1 and recent[0][0]==recent[1][0]:latest=7
- result=dict(profiles=profiles,folders=len(folders),failed=failed,partial=partial,latest=latest)
+ result=dict(profiles=profiles,headers=headers,folders=len(folders),failed=failed,partial=partial,latest=latest)
  if not profiles:
   result['error']='没有可用的本地版本目录' if not folders else ('角色文件解析失败' if failed else '版本目录中没有角色文件')
  return result

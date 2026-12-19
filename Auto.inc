@@ -37,6 +37,11 @@
  }
  void attach(QJsonObject data){
   selected=data;
+  if(data["runtimeOnly"].toBool()){
+   bindPath(qEnvironmentVariable("CARRY_GAME"),{});
+   role.clear();role.addItem("活动角色（只读）");source.clear();source.setToolTip({});
+   backed=false;lastXP=-1;snapshot.setText("未关联存档");return;
+  }
   QString file=data["path"].toString(),game=qEnvironmentVariable("CARRY_GAME");
   bindPath(game,file);
   QSettings settings("CarryPlus","NRFTW36823");
