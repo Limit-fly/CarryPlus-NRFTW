@@ -443,7 +443,7 @@ struct App:QWidget{
   bool on=rate>1;
   xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
   xpButton.setEnabled(ready&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!on&&!busy&&!editing);
-  bool available=!selected.isEmpty()&&!busy&&!editing&&!on;
+  bool available=selected.contains("digest")&&!busy&&!editing&&!on;
   backup.setEnabled(available);restore.setEnabled(available&&backed&&!ready);
   restore.setToolTip(!backed?"请先手动备份当前角色":"请先返回标题主菜单或关闭游戏");
   if(!ready||busy){reading.setText("尚未连接");return;}
@@ -485,7 +485,7 @@ struct App:QWidget{
   auto main=new QVBoxLayout(this);main->setContentsMargins(22,18,22,18);main->setSpacing(12);
   auto line=[&](){auto l=new QHBoxLayout;main->addLayout(l);return l;};
   auto l=line();auto title=new QLabel("实时背包   /   PLUS · 金币");title->setObjectName("title");l->addWidget(title);l->addStretch();l->addWidget(&info);status.setObjectName("status");l->addWidget(&status);
-  role.addItem(selected["name"].toString("等待识别"));
+  role.addItem(selected.value("name").toString("等待识别"));
   l=line();l->addWidget(&backup);l->addWidget(&restore);l->addWidget(&snapshot);l->addStretch();l->addWidget(new QLabel("直接修改当前角色 · 不自动备份"));
   connect(&backup,&QPushButton::clicked,this,[this]{manual(false);});
   connect(&restore,&QPushButton::clicked,this,[this]{manual(true);});
@@ -513,7 +513,7 @@ struct App:QWidget{
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);
   note.setWordWrap(true);note.setMinimumHeight(48);note.setObjectName("note");note.setText("进入单人国度后自动识别角色和背包。请选择已有物品，再输入目标数量。修改可能随游戏自动保存。");main->addWidget(&note);
   connect(&scan,&QPushButton::clicked,this,[this]{begin();});
-  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready)attach(s.matched);bar.setValue(ready?100:0);status.setText(ready?"已连接":selected.isEmpty()?"等待进入单人国度":"连接暂停 · 上次角色");note.setText(ready?"选择物品后输入目标数量。只有确认时才会尝试修改当前组。":s.error);if(ready)populate();controls();});
+  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready)attach(s.matched);bar.setValue(ready?100:0);status.setText(ready?"已连接":!selected.contains("digest")?"等待进入单人国度":"连接暂停 · 上次角色");note.setText(ready?"选择物品后输入目标数量。只有确认时才会尝试修改当前组。":s.error);if(ready)populate();controls();});
 
   connect(&kind,&QComboBox::currentIndexChanged,this,[this]{filter();});
   connect(&search,&QLineEdit::textChanged,this,[this]{filter();});

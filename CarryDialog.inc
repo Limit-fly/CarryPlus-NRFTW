@@ -1,5 +1,5 @@
 void carryMenu(QString initial={}){
- if(selected.isEmpty()||!gamePid()||gamePid()!=linked){QMessageBox::information(this,"等待识别","请先进入单人国度识别角色，再返回主菜单。");return;}
+ if(!selected.contains("digest")||!gamePid()||gamePid()!=linked){QMessageBox::information(this,"等待识别","请先进入单人国度识别角色，再返回主菜单。");return;}
  if(busy||editing||rate!=1){QMessageBox::information(this,"暂时不能新增","请先停止经验倍率并等待定位结束。");return;}
  if(ready||(s.alive()&&s.heartbeat())){QMessageBox::information(this,"请先返回主菜单","检测到角色仍在国度中。请先返回标题主菜单，等待保存完成。");return;}
  auto data=carryCall({{"action","read"}});
