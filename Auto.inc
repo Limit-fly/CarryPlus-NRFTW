@@ -40,14 +40,16 @@
   QString file=data["path"].toString(),game=qEnvironmentVariable("CARRY_GAME");
   bindPath(game,file);
   QSettings settings("CarryPlus","NRFTW36823");
-  settings.setValue("lastFile",file);settings.setValue("lastGame",game);
+  settings.setValue("lastFile",data["partial"].toBool()?QString():file);settings.setValue("lastGame",game);
   auto folder=QFileInfo(file).absoluteDir();
   QString version=folder.dirName();folder.cdUp();folder.cdUp();
   source.setText(folder.dirName()+" / "+version);
   source.setToolTip(QDir::toNativeSeparators(file));
   role.clear();role.addItem(data["name"].toString());
   lastXP=data["saveXP"].toInt(-1);
-  showBackup(carryCall(request("status")));
+  if(data["partial"].toBool()){
+   backed=false;snapshot.setText("部分解析 · 禁用存档操作");controls();
+  }else showBackup(carryCall(request("status")));
  }
  void poll(){
   if(busy||editing||QApplication::activeModalWidget())return;

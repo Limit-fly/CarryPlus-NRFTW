@@ -58,7 +58,18 @@ class Save:
   v,end=dec(i,8752);self.v=v
   check(end==len(b) and self.meta.count(b[i+20:i+28]) in (1,2))
 
-  self.name=v[3:3+(v[2]>>3)].decode('utf8')
+  # Tagged byte length, not the number of Unicode characters.
+  check(len(v)>=4 and v[2]&7==2,'角色名称格式不兼容')
+  start=3
+  length=(v[2]&127)>>3
+  if v[2]&128:
+   check(0<v[3]<128,'角色名称长度不兼容')
+   length+=v[3]*16
+   start+=1
+  self.name_end=start+length
+  check(0<length and self.name_end+58<len(v),'角色名称不完整')
+  self.name=v[start:self.name_end].decode('utf8')
+  check(not any(ord(ch)<32 for ch in self.name),'角色名称含控制字符')
  def edit(self,changes,buff):
   check(not changes and buff is None)
   v=self.v

@@ -10,7 +10,7 @@ def locate():
  return path
 def header(s):
  v=s.v
- offset=3+(v[2]>>3)+8
+ offset=s.name_end+8
  # All 50 bytes belong to the appearance, including the last five.
  check(bool(s.name) and v[2]&7==2 and offset+50<len(v),'不支持的角色格式')
  return offset+50
@@ -18,7 +18,7 @@ def count(n):
  check(0<=n<=2047,'背包记录数超出支持范围')
  if n<16:return bytes([n*8+2])
  return bytes([(n%16)*8+130,n//16])
-def scan(s):
+def scan(s,*,prefix=None):
  v=s.v
  h=header(s)
  size=2 if v[h]&128 else 1
@@ -26,7 +26,7 @@ def scan(s):
  n=(v[h]&127)>>3
  if size==2:n+=16*v[h+1]
  check(count(n)==v[h:h+size],'背包计数格式不兼容')
- p=h+size;rows=[]
+ p=h+size;rows=[] if prefix is None else prefix
  for i in range(n):
   msg=f'第 {i+1} 条物品结构不兼容'
   check(p+68<=len(v),msg)
@@ -116,20 +116,47 @@ def statistics(v,end):
 def show(path=None):
  path=path or locate()
  raw=path.read_bytes()
- s=Save(raw);rows,end=scan(s)
+ s=Save(raw)
+ return full_profile(path,raw,s,*scan(s))
+
+def full_profile(path,raw,s,rows,end):
  stats=statistics(s.v,end)
  owned={r[:8].hex() for r in rows}
  return dict(**stats,editable=editable(rows),path=str(path),name=s.name,skin=s.v[header(s)-50:header(s)].hex(),seeds=[[r[:8].hex(),u(r,11)] for r in rows],digest=sha(raw),count=len(rows),held=sorted(owned.intersection(catalog)))
 def discover():
  folders=save_folders()
- profiles=[];failed=0
+ profiles=[];failed=0;partial=0;recent=[]
  for folder in folders:
   for p in folder.glob('Character_*.cerimal'):
+   stamp=0;state=1
    try:
     if p.resolve()!=p or not p.is_file():continue
-    profiles.append(show(p))
+    stamp=p.stat().st_mtime_ns
+    raw=p.read_bytes()
+    state=2
+    s=Save(raw)
+    h=header(s)
+    state=3
+    rows=[]
+    try:
+     rows,end=scan(s,prefix=rows)
+    except ValueError:
+     # A known prefix can identify a live inventory. It is never serialized.
+     if len({(r[:8],u(r,11)) for r in rows if u(r,11)})<4:raise
+     profile=dict(path=str(p),name=s.name,skin=s.v[h-50:h].hex(),partial=True,
+                  count=len(rows),seeds=[[r[:8].hex(),u(r,11)] for r in rows])
+     partial+=1;state=4
+    else:
+     profile=full_profile(p,raw,s,rows,end)
+     state=5
+    profiles.append(profile)
+   except UnicodeError:state=6;failed+=1
    except Exception:failed+=1
- result=dict(profiles=profiles,folders=len(folders),failed=failed)
+   recent.append((stamp,state))
+ recent.sort(reverse=True)
+ latest=recent[0][1] if recent else 0
+ if len(recent)>1 and recent[0][0]==recent[1][0]:latest=7
+ result=dict(profiles=profiles,folders=len(folders),failed=failed,partial=partial,latest=latest)
  if not profiles:
   result['error']='没有可用的本地版本目录' if not folders else ('角色文件解析失败' if failed else '版本目录中没有角色文件')
  return result
