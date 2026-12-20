@@ -71,13 +71,21 @@ struct Live{
   U id=alternateOwner;
   return id&&resolveOwner(id);
  }
+ // Only clocks in the same simulation window as enableXP participate.
+ // An older snapshot may retain the last rate until the next save.
+ bool activeXPFrame(const Hero &r)const{
+  return r.time && latest<=r.time+65536;
+ }
  bool xpReady()const{
   if(heroes.size()<3||!ownerValid())return false;
-  for(auto r:heroes){
+  int active=0;
+  for(const auto &r:heroes){
+   if(!activeXPFrame(r))continue;
    U rate=0;
    if(!rd(r.a-88,&rate,8)||rate!=65536)return false;
+   ++active;
   }
-  return true;
+  return active>=3;
  }
  Wallet wallet;
  bool readCoin(U base,int &result)const{
@@ -169,7 +177,7 @@ struct Live{
   QList<Hero*> active;
   // Preflight before changing any simulation frame. Never claim an existing multiplier.
   for(auto &r:heroes){
-   if(latest>r.time+65536)continue;
+   if(!activeXPFrame(r))continue;
    char v[156];
    if(!rd(r.a-88,v,sizeof v)||memcmp(v+88,who.skin.constData(),50)||!q(v+56))return false;
    if(q(v)!=65536&&(!r.touched||q(v)!=target))return false;
@@ -799,7 +807,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.1 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.2 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -876,7 +884,7 @@ struct App:QWidget{
  void toggleXP(){
   if(rate>1){stopXP();return;}
   if(s.inventoryOnly||(s.direct&&!s.xpDetected)||!allowLive()||editing||busy)return;
-  for(auto h:s.heroes){U x=0;if(!s.rd(h.a-88,&x,8)||x!=65536){note.setText("初始倍率不为 1 或读数不稳定，请关闭其他倍率工具再定位。");return;}}
+  if(!s.xpReady()){note.setText("活动角色的经验倍率未恢复为 1 或读数不稳定，请稍后重试。");return;}
   int v=xpRate.currentData().toInt();
   if(QMessageBox::question(this,"确认经验倍率",QString("将 %1 的经验倍率设为 %2 倍。请确认在单人国度，修改可能自动保存。离开前请先关闭倍率。请以游戏中实际增加的经验为准。").arg(s.who.name).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes||!allowLive())return;
   if(!checkRealm()||!s.heartbeat(true))return;
@@ -902,7 +910,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.1");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.2");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
