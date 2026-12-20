@@ -5,6 +5,7 @@
   QList<U> classes,stats;
   int before=0,baseCurrent=0,seen=0,extra=0,earned=0;
   QElapsedTimer quiet;
+  QElapsedTimer split;
   int active=0;
  } insight;
  static bool classPage(const char*p){
@@ -43,7 +44,8 @@
   }else if(!grouped(insight.classes,760*8)||!grouped(insight.stats,1256*8)||insight.stats.size()!=insight.classes.size())insight={};
  }
  struct Progress{int id=0,current=0,total=0;};
- Progress classProgress()const{
+ Progress classProgress(int *splitClass=nullptr)const{
+  if(splitClass)*splitClass=0;
   Progress z;char v[816];map<I,int> votes;
   for(U a:insight.classes){
    if(!rd(a,v,sizeof v)||q(v)!=insight.owner||!classPage(v))return {};
@@ -54,6 +56,9 @@
   }
   for(auto [pair,count]:votes)if(count*2>insight.classes.size())
    return {z.id,int(pair&65535),int(pair>>16)};
+  // A reward can be halfway through propagation. Do not choose a side.
+  if(splitClass&&votes.size()==2&&votes.begin()->second==votes.rbegin()->second)
+   *splitClass=z.id;
   return {};
  }
  // Only amplify settled gains. Spending, respec, class changes and
@@ -72,7 +77,14 @@
  }
  bool boost(int factor){
   if(factor!=2&&factor!=3&&factor!=5&&factor!=10)return false;
-  auto z=classProgress();auto &b=insight;
+  int splitClass=0;
+  auto z=classProgress(&splitClass);auto &b=insight;
+  if(splitClass&&splitClass==b.active&&b.owner==alternateOwner&&ownerValid()){
+   if(!b.split.isValid())b.split.start();
+   b.quiet.restart();
+   return b.split.elapsed()<1500;
+  }
+  b.split.invalidate();
   if(!z.id||!b.owner||(alternateOwner?alternateOwner!=b.owner:(bags.empty()||bags.first().owner!=b.owner)))return false;
   if(!b.active){
    if(!consistent(z)||z.total>=60000)return false;
@@ -110,4 +122,5 @@
  }
  void clearInsight(){
   insight.active=0;
+  insight.split.invalidate();
  }
