@@ -91,7 +91,7 @@ struct Live{
   return total;
  }
  int changeCoins(int before,int after){
-  if(before<0||after<1||after>99999999||after==before||balance()!=before||!heartbeat())return 0;
+  if(before<0||after<1||after>99999999||after==before||balance()!=before||!heartbeat(true)||balance()!=before)return 0;
   bool keep=wh!=nullptr;if(!writable())return 0;
   // A simulation frame can copy its old balance back while other frames update.
   // Only reconcile these two observed values, and stop on a different owner/value.
@@ -575,8 +575,8 @@ struct Live{
   walletDetected=balance()>=0;
   progress=100;
  }
- bool heartbeat(){
-  U newest=0;int good=0;for(auto &r:heroes){
+ bool heartbeat(bool waitNext=false){
+  U newest=0;int good=0,unchanged=0;for(auto &r:heroes){
    if(alternateOwner){
     U current=0;
     if(!rd(r.a-3248,&current,8)||current!=alternateOwner)return false;
@@ -584,7 +584,14 @@ struct Live{
    char v[156];if(!rd(r.a-88,v,sizeof v)||memcmp(v+88,who.skin.constData(),50))continue;
    U now=q(v+56);
    if(now<r.time||now-r.time>65536*12||!now)continue;
+   if(now==r.time)++unchanged;
    if(now>r.time){good++;r.time=now;newest=max(now,newest);}
+  }
+  // A confirmation can land in the same frame as the polling timer.
+  // Only resample identical, valid clocks. Never retry the write.
+  if(waitNext&&unchanged>=3&&unchanged==heroes.size()){
+   Sleep(65);
+   return alive()&&heartbeat(false);
   }
   if(good<3||newest<=latest)return false;
   latest=newest;verified=good;return true;
@@ -792,7 +799,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.0 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.1 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -833,7 +840,7 @@ struct App:QWidget{
   int v=traitRate.currentData().toInt();editing=true;controls();
   bool yes=QMessageBox::question(this,"确认职业倍率",QString("%1 · %2 · 职业洞察 %3 倍\n仅限私人单人国度。稳定后补发额外点数，可能随游戏保存。请先备份，消费点数、换职业或离开前关闭。继续吗？").arg(s.who.name,className(z.id)).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
   editing=false;controls();
-  if(!yes||!allowLive()||!checkRealm()||!s.heartbeat()||s.classProgress().id!=z.id||s.classProgress().total!=z.total)return;
+  if(!yes||!allowLive()||!checkRealm()||!s.heartbeat(true)||s.classProgress().id!=z.id||s.classProgress().total!=z.total)return;
   traitFactor=v;
   if(!s.boost(v)){stopTrait();note.setText("职业进度未稳定或已到上限。请核对职业后再试。");}
   controls();
@@ -872,7 +879,7 @@ struct App:QWidget{
   for(auto h:s.heroes){U x=0;if(!s.rd(h.a-88,&x,8)||x!=65536){note.setText("初始倍率不为 1 或读数不稳定，请关闭其他倍率工具再定位。");return;}}
   int v=xpRate.currentData().toInt();
   if(QMessageBox::question(this,"确认经验倍率",QString("将 %1 的经验倍率设为 %2 倍。请确认在单人国度，修改可能自动保存。离开前请先关闭倍率。请以游戏中实际增加的经验为准。").arg(s.who.name).arg(v),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes||!allowLive())return;
-  if(!checkRealm()||!s.heartbeat())return;
+  if(!checkRealm()||!s.heartbeat(true))return;
   rate=v;if(!s.enableXP(rate)){stopXP();note.setText("经验字段不可用，已停止。");}updateXP();
  }
 
@@ -895,7 +902,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.0");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.1");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -1066,7 +1073,7 @@ struct App:QWidget{
   if(adding()&&!c.n){carryMenu(name);return;}
   editing=true;controls();
   bool yes=confirmQuantity(name,c.n,goal);
-  if(!yes||!allowLive()||!checkRealm()||!s.heartbeat()){editing=false;controls();return;}
+  if(!yes||!allowLive()||!checkRealm()||!s.heartbeat(true)){editing=false;controls();return;}
   apply(c,goal);
  }
  void closeEvent(QCloseEvent *e)override{s.cancel=true;watcher.waitForFinished();stopBoth();e->accept();}
