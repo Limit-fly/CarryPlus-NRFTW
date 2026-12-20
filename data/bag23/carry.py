@@ -6,7 +6,7 @@ from engine import Save,save_folders,check,atomic,sha,u,json,os,struct,datetime
 catalog=json.loads((root/'live.json').read_text(encoding='utf8'))['items']
 def locate():
  path=Path(os.environ['CARRY_FILE'])
- check(path.is_absolute() and path.resolve()==path and path.is_file() and path.parent in save_folders() and path.match('Character_*.cerimal'),'请选择 36823 角色文件')
+ check(path.is_absolute() and path.resolve()==path and path.is_file() and path.parent in save_folders() and path.match('Character_*.cerimal'),'请选择与当前运行版本匹配的角色文件')
  return path
 def header(s):
  v=s.v
