@@ -6,6 +6,36 @@
 #undef main
 int qMain(int argc,char**argv){
  QApplication app(argc,argv);QTemporaryDir tmp;
+ {
+  QLabel note;Sample cur;cur.copies=9;
+  Row row{7,11,13,{1,2,3,4,5,6,7,8}};
+  cur.groups[7].rows={{7,12,99,{1,2,3,4,5,6,7,8,9}},row};
+  App::StackReview review{{7,11,2},13,0,"food","",{}};
+  review.age.start();review.update(cur,note);
+  if(!review.goal||!note.text().contains("8/9"))return 41;
+  auto previous=review;
+  cur.groups[7].rows.last().locations<<9;
+  review.update(cur,note);
+  if(review.goal||!note.text().contains("回读一致"))return 42;
+  note.setText("new");previous.update(cur,note);
+  if(previous.goal||note.text()!="new")return 43;
+  cur.copies=8;cur.groups[7].rows.last().locations.removeLast();
+  previous={{7,11,2},13,9,"food","new",{}};previous.age.start();previous.update(cur,note);
+  if(previous.goal||note.text().contains("回读一致"))return 44;
+ }
+ {
+  App w;Sample snap;snap.copies=4;
+  w.s.items.insert(1,Material{"food","food",99});
+  w.s.items.insert(2,Material{"weapon","gear",1,"",false,true});
+  snap.groups[1].rows={{1,21,3,{1,2,3,4}},{1,22,4,{5,6,7,8}}};
+  snap.groups[2].rows={{2,23,1,{9,10,11,12}}};
+  App::Target a{{1,21,3},9},b{{1,22,4},10};
+  if(!w.validBatch({a,b},snap)||w.validBatch({a,a},snap)||w.validBatch({},snap))return 45;
+  for(App::Target bad:QList<App::Target>{{{2,23,1},2},{{1,21,3},100},{{1,21,2},9},{{1,22,4},0},{{1,20,3},9}})
+   if(w.validBatch({bad},snap))return 46;
+  snap.groups[1].rows.last().locations.removeLast();
+  if(w.validBatch({a,b},snap))return 47;
+ }
  QList<U> cluster;
  for(U index:{0,1,2,3,7,10,11,12})cluster.append(1000000+6080*index);
  for(U stray:{64,10000000}){
