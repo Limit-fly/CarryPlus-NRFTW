@@ -862,7 +862,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.5 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.6 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -888,6 +888,24 @@ struct App:QWidget{
  QTabBar tabs;QComboBox xpRate;QPushButton xpButton{"启用经验倍率"};QLabel reading{"经验未连接"},amount{"目标数量"};
  int lastXP=-1,gain=0;
  QLabel traitText;QPushButton traitButton{"启用职业倍率"};QComboBox traitRate;
+ QCheckBox showPoints{"悬浮点数"};
+ QLabel points{nullptr,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowTransparentForInput|
+                         Qt::WindowDoesNotAcceptFocus|Qt::WindowStaysOnTopHint};
+ void updatePoints(const Live::Progress &z){
+  HWND game=GetForegroundWindow();DWORD pid=0;RECT area{};POINT corner{};
+  if(!showPoints.isChecked()||traitFactor<=1||!z.id||z.id!=s.insight.active||
+     pending.pid||!localOnly.isChecked()||!game||!GetWindowThreadProcessId(game,&pid)||
+     pid!=linked||pid!=s.pid||IsIconic(game)||!GetClientRect(game,&area)||
+     area.bottom<240||!ClientToScreen(game,&corner)){
+   points.hide();return;
+  }
+  const QString value=traitWait||z.total!=s.insight.before?QStringLiteral("同步中"):QString::number(z.current);
+  QString line=className(z.id)+"  "+value;
+  if(points.text()!=line){points.setText(line);points.adjustSize();}
+  if(!points.isVisible())points.show();
+  SetWindowPos(HWND(points.winId()),HWND_TOPMOST,corner.x+area.right/40,corner.y+area.bottom/6,
+               0,0,SWP_NOSIZE|SWP_NOACTIVATE);
+ }
  int traitFactor=1;
  bool anyRate()const{return rate>1||traitFactor>1;}
  void stopTrait(){traitWait=0;s.clearInsight();traitFactor=1;updateXP();}
@@ -913,6 +931,7 @@ struct App:QWidget{
  void updateXP(){
   bool on=rate>1;
   auto z=ready&&!busy&&!misses?s.classProgress():Live::Progress{};
+  updatePoints(z);
   traitText.setText(z.id?QString("%1 · 职业洞察  当前 %2  /  累计 %3  ·  %4 ×").arg(className(z.id)).arg(z.current).arg(z.total).arg(traitFactor):"职业洞察 · 等待装备职业武器或重新扫描");
   if(traitFactor>1&&z.id){
    const auto &b=s.insight;
@@ -966,7 +985,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.5");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.6");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -1014,7 +1033,16 @@ struct App:QWidget{
   });
   connect(&xpButton,&QPushButton::clicked,this,[this]{toggleXP();});
   l=line();l->addWidget(&traitText);l->addStretch();for(int r:{2,3,5,10})traitRate.addItem(QString("%1 ×").arg(r),r);
-  l->addWidget(&traitRate);l->addWidget(&traitButton);
+  points.setAttribute(Qt::WA_ShowWithoutActivating);
+  points.setAttribute(Qt::WA_QuitOnClose,false);
+  points.setWindowTitle("CarryPlus · 职业点");
+  points.setStyleSheet("background:#101923;color:#82ecd2;padding:3px 7px;font:bold 14px 'Microsoft YaHei UI';");
+  showPoints.setToolTip("职业倍率开启时，在前台游戏窗口左上方显示当前可用职业点。");
+  showPoints.setChecked(QSettings("CarryPlus","NRFTW36823").value("showPoints",true).toBool());
+  connect(&showPoints,&QCheckBox::toggled,this,[this](bool on){
+   QSettings("CarryPlus","NRFTW36823").setValue("showPoints",on);updateXP();
+  });
+  l->addWidget(&showPoints);l->addWidget(&traitRate);l->addWidget(&traitButton);
   connect(&traitButton,&QPushButton::clicked,this,[this]{toggleTrait();});
   grid.setColumnCount(5);grid.setHorizontalHeaderLabels({"物品名称","分类","当前数量","上限","数量地址样本"});grid.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);grid.setColumnWidth(4,175);grid.verticalHeader()->setDefaultSectionSize(34);grid.verticalHeader()->hide();grid.setSelectionBehavior(QAbstractItemView::SelectRows);grid.setSelectionMode(QAbstractItemView::SingleSelection);grid.setShowGrid(false);grid.setAlternatingRowColors(true);grid.setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(&grid,1);
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);

@@ -91,6 +91,16 @@ int qMain(int argc,char**argv){
     ||movedPages[0][69]!=0x230021||witness[69]!=0x240022)return 29;
  movedPages[0][69]=0x2D002B;
  step();if(s.insight.lagging||s.insight.classes.size()!=8)return 30;
+ // A ninth page in the same allocation may stay at the previous balance.
+ s.insight.witness=0;witness[69]=0x2D002B;s.insight.classes.append(U(witness));
+ for(int i=0;i<7;i++)movedPages[i][69]=0x3A0038;
+ step();if(s.insight.lagging||!w.traitWait)return 31;
+ movedPages[7][69]=0x3A0038;
+ step();Sleep(720);step();step();
+ if(s.insight.lagging!=U(witness)||witness[69]!=0x2D002B||
+    !s.consistent({30,173,175})||s.insight.extra!=117)return 32;
+ witness[69]=0xAF00AD;
+ step();if(s.insight.lagging||s.insight.classes.size()!=9)return 33;
  w.stopBoth();if(w.anyRate())return 13;
  w.pending=pending;w.realmFile="Realm_B.cerimal";w.resumeRates();if(w.pending.pid||w.anyRate())return 14;
  w.realmFile=pending.realm;w.pending=pending;selected["path"]="other";w.resumeRates();if(w.pending.pid||w.anyRate())return 15;

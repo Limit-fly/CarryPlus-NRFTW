@@ -65,11 +65,11 @@
   }else if(!grouped(insight.classes,760*8)||!grouped(insight.stats,1256*8)||insight.stats.size()!=insight.classes.size())insight={};
  }
  struct Progress{int id=0,current=0,total=0;};
- // The isolated copy is read-only corroboration. Never write to it or
- // to a lagging snapshot. Rejoin the latter as soon as it catches up.
+ // Accept eight agreeing pages in one cluster, or seven with an isolated
+ // read-only witness. Never write to the stale page until it catches up.
  void refreshClassSet(){
   auto &b=insight;
-  if(!direct||!b.witness||!b.owner||b.owner!=alternateOwner)return;
+  if(!direct||!b.owner||b.owner!=alternateOwner)return;
   auto z=classProgress();
   if(!z.id)return;
   const I value=I(z.current)|(I(z.total)<<16);
@@ -86,12 +86,16 @@
    }
    return;
   }
-  if(b.classes.size()!=8||!readPair(b.witness,pair)||pair!=value)return;
+  if(b.witness){
+   if(b.classes.size()!=8||!readPair(b.witness,pair)||pair!=value)return;
+  }else if(b.classes.size()!=9)return;
   U stale=0;
   for(U a:b.classes){
    if(!readPair(a,pair))return;
    if(pair==value)continue;
    if(stale||int(pair>>16)>=z.total||z.total-int(pair>>16)!=z.current-int(pair&65535))return;
+   if(!b.witness&&b.active&&(z.id!=b.active||int(pair>>16)>b.before||
+       z.total-b.before!=z.current-b.baseCurrent))return;
    stale=a;
   }
   if(stale){b.classes.removeOne(stale);b.lagging=stale;}
