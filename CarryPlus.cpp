@@ -863,6 +863,8 @@ struct App:QWidget{
   });
  }
  QComboBox role,kind;
+ QTabBar categories;
+ bool hasBatchRows=false;
  QLineEdit search;
  QLabel status{"未连接"},info,chosen{"请选择一组物品"},note;
  QProgressBar bar;
@@ -917,7 +919,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.8 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.9 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -1170,7 +1172,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.8");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.9");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -1229,13 +1231,26 @@ struct App:QWidget{
   });
   l->addWidget(&showPoints);l->addWidget(&traitRate);l->addWidget(&traitButton);
   connect(&traitButton,&QPushButton::clicked,this,[this]{toggleTrait();});
-  grid.setColumnCount(5);grid.setHorizontalHeaderLabels({"物品名称","分类","当前数量","上限","数量地址样本"});grid.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);grid.setColumnWidth(4,175);grid.verticalHeader()->setDefaultSectionSize(34);grid.verticalHeader()->hide();grid.setSelectionBehavior(QAbstractItemView::SelectRows);grid.setSelectionMode(QAbstractItemView::SingleSelection);grid.setShowGrid(false);grid.setAlternatingRowColors(true);grid.setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(&grid,1);
+  categories.setObjectName("categories");categories.setAccessibleName("物品分类");
+  categories.setExpanding(false);categories.setDrawBase(false);
+  categories.setUsesScrollButtons(true);categories.setElideMode(Qt::ElideNone);
+  categories.setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+  categories.setStyleSheet(R"(
+   QTabBar#categories::tab{padding:6px 11px;background:#162734;color:#bdd0dd;border-bottom:2px solid #263e4e;}
+   QTabBar#categories::tab:hover{background:#264359;color:white;}
+   QTabBar#categories::tab:selected{background:#224c47;color:#adf7e2;border-bottom:2px solid #8ce2c4;}
+   QTabBar#categories QToolButton{background:#263e4e;color:white;padding:0;border:0;}
+  )");
+  for(int i=0;i<kind.count();++i)categories.addTab(kind.itemText(i));
+  main->addWidget(&categories);
+  connect(&categories,&QTabBar::currentChanged,&kind,&QComboBox::setCurrentIndex);
+  grid.setColumnCount(5);grid.setHorizontalHeaderLabels({"物品名称","分类","当前数量","上限","数量地址样本"});grid.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);grid.setColumnWidth(4,175);grid.verticalHeader()->setDefaultSectionSize(34);grid.verticalHeader()->hide();grid.setSelectionBehavior(QAbstractItemView::SelectRows);grid.setSelectionMode(QAbstractItemView::SingleSelection);grid.setShowGrid(false);grid.setAlternatingRowColors(true);grid.setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(&grid,1);syncCategories();
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);l->addWidget(&batchBtn);connect(&batchBtn,&QPushButton::clicked,this,[this]{batchDialog();});
   note.setWordWrap(true);note.setMinimumHeight(48);note.setObjectName("note");note.setText("进入单人国度后自动识别角色和背包。请选择已有物品，再输入目标数量。修改可能随游戏自动保存。");main->addWidget(&note);
   connect(&scan,&QPushButton::clicked,this,[this]{forgetRates();begin();});
   connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready){sessionStart=QDateTime::currentMSecsSinceEpoch();if(pending.pid&&!pending.samePlayer(linked,s.matched))forgetRates();attach(s.matched);realmStatus.setText(selected["runtimeOnly"].toBool()?"只读":"等待本地自动保存");}finishedScan();status.setText(ready?"已连接":!selected.contains("digest")?"等待角色匹配":"连接暂停 · 上次角色");note.setText(ready?"仅限私人单人国度。确认上方勾选并等待本次角色与国度共同保存后，才可实时修改。":s.error);if(ready){populate();if(selected["runtimeOnly"].toBool())note.setText("已定位运行中的角色，未匹配到本地角色文件，仅显示实时数据。");else if(s.direct&&selected["partial"].toBool())note.setText("已根据活动角色独立识别各项。存档操作不可用。");else if(s.inventoryOnly)note.setText("仅背包模式。已核对物品归属，金币、倍率和存档操作不可用。");else if(selected["partial"].toBool())note.setText("背包仅部分解析。已禁用存档操作，请核对角色和实时物品。");}controls();});
 
-  connect(&kind,&QComboBox::currentIndexChanged,this,[this]{filter();});
+  connect(&kind,&QComboBox::currentIndexChanged,this,[this]{filter();grid.scrollToTop();});
   connect(&search,&QLineEdit::textChanged,this,[this]{filter();});
   connect(&grid,&QTableWidget::currentCellChanged,this,[this]{select();});
   connect(&cap,&QPushButton::clicked,this,[this]{value.setValue(value.maximum());});
@@ -1249,27 +1264,58 @@ struct App:QWidget{
   review.goal=0;traitWait=0;misses=0;
   realmFile.clear();pairedAt=sessionStart=0;bagMisses=0;realmStatus.setText("等待国度");
   {QSignalBlocker lock(&localOnly);localOnly.setChecked(false);}
-  lastXP=selected["saveXP"].toInt(-1);gain=0;initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;stopBoth();entries.clear();grid.setRowCount(0);status.setText("未连接");bar.setValue(0);info.clear();select();
+  lastXP=selected["saveXP"].toInt(-1);gain=0;initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;stopBoth();entries.clear();grid.setRowCount(0);hasBatchRows=false;syncCategories();status.setText("未连接");bar.setValue(0);info.clear();select();
  }
  int index()const{int n=grid.currentRow();return n>=0&&n<entries.size()&&!grid.isRowHidden(n)?n:-1;}
  void controls(){
   bool idle=!busy&&!editing;int i=index();localOnly.setEnabled(ready&&idle&&!misses&&!selected["runtimeOnly"].toBool());bool ok=!bagMisses&&allowLive()&&idle&&i>=0&&!s.items.value(entries[i].id).locked&&grid.item(i,2)->text()!="请刷新"&&grid.item(i,4)->text()!="待稳定";
   scan.setEnabled(idle);role.setEnabled(idle);reload.setEnabled(ready&&idle);
-  grid.setEnabled(!editing);search.setEnabled(!editing);kind.setEnabled(!editing);cap.setEnabled(ok);value.setEnabled(ok);bool absent=ok&&entries[i].n==0;bool full=ok&&adding()&&entries[i].n>=s.items[entries[i].id].cap;
+  grid.setEnabled(!editing);search.setEnabled(!editing);kind.setEnabled(!editing);categories.setEnabled(!editing);cap.setEnabled(ok);value.setEnabled(ok);bool absent=ok&&entries[i].n==0;bool full=ok&&adding()&&entries[i].n>=s.items[entries[i].id].cap;
   write.setText(adding()?(absent?"请回主菜单新增":"增加到这一组"):"修改这一组");
   write.setEnabled(ok&&!full&&(adding()||entries[i].n!=value.value()));
-  batchBtn.setVisible(!adding());batchBtn.setEnabled(idle&&!bagMisses&&!pending.pid&&allowLive()&&!entries.empty());
+  batchBtn.setVisible(!adding());batchBtn.setEnabled(idle&&!bagMisses&&!pending.pid&&allowLive()&&hasBatchRows);
   tabs.setEnabled(idle);updateXP();syncWallet();
  }
  void select(){
   int i=index();if(i>=0){auto c=entries[i];auto t=s.items[c.id];chosen.setText("【"+t.cat+"】"+t.name+(t.locked?"（只读）":"")+QString("   ·   当前 %1").arg(c.n));value.setRange(1,adding()?max(1,t.cap-c.n):t.cap);value.setValue(adding()?1:c.n);}
   else {chosen.setText("请选择一组物品");}controls();
  }
- void filter(){
-  for(int i=0;i<entries.size();i++){
-   auto m=s.items[entries[i].id];bool fits=!kind.currentIndex()||kind.currentText()==m.cat||(kind.currentIndex()==1&&QStringList{"熟食","饮品","口粮","食材","食材与料理"}.contains(m.cat));
-   grid.setRowHidden(i,!fits||!(m.name+" "+m.eng).contains(search.text().trimmed(),Qt::CaseInsensitive));
+ // Keep stable indices shared with the dropdown. Counts are stack rows,
+ // not total units. Include empty categories before a bag is connected.
+ void syncCategories(const QHash<QString,int> &counts={}){
+  QSignalBlocker lock(&categories);
+  int active=kind.currentIndex();
+  categories.setTabVisible(active,true);
+  categories.setCurrentIndex(active);
+  for(int i=0;i<kind.count();++i){
+   auto label=kind.itemText(i);
+   const int n=counts.value(label);
+   categories.setTabVisible(i,counts.isEmpty()||i==0||i==active||n>0);
+   if(i==0)label="全部";
+   if(i==1)label="全部食物";
+   if(!counts.isEmpty())label+="  "+QString::number(n);
+   if(categories.tabText(i)!=label)categories.setTabText(i,label);
+   categories.setTabToolTip(i,kind.itemText(i)+(counts.isEmpty()?QString():QString(" · %1 组").arg(n)));
   }
+ }
+ void filter(){
+  static const QSet<QString> food={"熟食","饮品","口粮","食材","食材与料理"};
+  QHash<QString,int> counts;hasBatchRows=false;
+  const auto query=search.text().trimmed();
+  for(int i=0;i<entries.size();i++){
+   auto m=s.items.value(entries[i].id);
+   bool edible=food.contains(m.cat);
+   bool fits=!kind.currentIndex()||kind.currentText()==m.cat||(kind.currentIndex()==1&&edible);
+   bool match=(m.name+" "+m.eng).contains(query,Qt::CaseInsensitive);
+   if(match){
+    ++counts[kind.itemText(0)];++counts[m.cat];
+    if(edible)++counts[kind.itemText(1)];
+   }
+   grid.setRowHidden(i,!fits||!match);
+   if(fits&&match&&!m.locked&&entries[i].n)hasBatchRows=true;
+  }
+  if(!entries.empty()&&counts.isEmpty())counts.insert(kind.itemText(0),0);
+  syncCategories(counts);
   if(index()<0){grid.setCurrentCell(-1,-1);}select();
  }
  void begin(){
@@ -1282,7 +1328,7 @@ struct App:QWidget{
   displaySample(s.sample());
  }
  void displaySample(const Sample &b){
-  if(b.copies<4){grid.setRowCount(0);entries.clear();info.setText("背包未确认");return;}QSignalBlocker lock(&grid);
+  if(b.copies<4){grid.setRowCount(0);entries.clear();hasBatchRows=false;syncCategories();info.setText("背包未确认");return;}QSignalBlocker lock(&grid);
   grid.setRowCount(0);entries.clear();
   // Hidden read-only items remain in the live sample for identity and quorum checks.
   for(auto &[id,g]:b.groups)if(!s.items.value(id).hidden)for(auto&r:g.rows)entries<<Choice{id,r.seed,r.count};
@@ -1326,7 +1372,7 @@ struct App:QWidget{
   if(cur.copies<4){
    sameRows=0;++bagMisses;
    if(!s.direct&&bagMisses>=3){detachLive(true);return;}
-   if(bagMisses==3&&!editing){grid.setRowCount(0);entries.clear();info.setText("背包未确认，请重新识别");}
+   if(bagMisses==3&&!editing){grid.setRowCount(0);entries.clear();hasBatchRows=false;syncCategories();info.setText("背包未确认，请重新识别");}
   }else bagMisses=0;
   if(anyRate()&&!allowLive()){stopBoth();note.setText("连接状态变化，两种倍率均已关闭。");}
   if(rate>1&&!s.enableXP(rate)){detachLive(true);return;}

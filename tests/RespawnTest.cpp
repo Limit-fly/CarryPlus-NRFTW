@@ -36,6 +36,33 @@ int qMain(int argc,char**argv){
   snap.groups[1].rows.last().locations.removeLast();
   if(w.validBatch({a,b},snap))return 47;
  }
+ {
+  App w;Sample bag;bag.copies=4;
+  w.s.items.insert(1,Material{"蘑菇汤","熟食",99,"soup"});
+  w.s.items.insert(2,Material{"铜矿石","制作",99,"copper"});
+  w.s.items.insert(3,Material{"长剑","其他（只读）",1,"sword",false,true});
+  w.s.items.insert(4,Material{"红宝石","宝石",99,"ruby"});
+  bag.groups[1].rows={{1,12,5,{1,2,3,4}},{1,13,9,{5,6,7,8}}};
+  bag.groups[2].rows={{2,15,2,{9,10,11,12}}};
+  bag.groups[3].rows={{3,16,1,{13,14,15,16}}};
+  w.displaySample(bag);
+  auto visible=[&]{int n=0;for(int i=0;i<w.grid.rowCount();i++)if(!w.grid.isRowHidden(i))++n;return n;};
+  const int craft=w.kind.findText("制作"),gems=w.kind.findText("宝石");
+  w.categories.setCurrentIndex(craft);
+  if(w.kind.currentIndex()!=craft||visible()!=1||!w.hasBatchRows)return 51;
+  w.kind.setCurrentIndex(1);
+  if(w.categories.currentIndex()!=1||visible()!=2)return 52;
+  w.search.setText("copper");
+  if(visible()||w.hasBatchRows||!w.categories.isTabVisible(craft))return 53;
+  w.categories.setCurrentIndex(craft);
+  if(visible()!=1)return 54;
+  w.search.clear();w.kind.setCurrentText("其他（只读）");
+  if(visible()!=1||w.hasBatchRows)return 55;
+  w.tabs.setCurrentIndex(1);w.displaySample(bag);
+  w.categories.setCurrentIndex(gems);
+  if(visible()!=1||w.kind.currentIndex()!=gems)return 56;
+  w.reset();if(!w.categories.isTabVisible(craft)||w.hasBatchRows)return 57;
+ }
  QList<U> cluster;
  for(U index:{0,1,2,3,7,10,11,12})cluster.append(1000000+6080*index);
  for(U stray:{64,10000000}){
