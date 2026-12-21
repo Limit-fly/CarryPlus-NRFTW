@@ -161,6 +161,9 @@ struct Live{
   return wh;
  }
  bool xp(Hero &r,U from,U to){
+  U owner=0;
+  const U expected=alternateOwner?alternateOwner:(bags.empty()?0:bags.first().owner);
+  if(!expected||!rd(r.a-3248,&owner,8)||owner!=expected)return false;
   char v[156];if(!wh||!alive()||!rd(r.a-88,v,sizeof v)||memcmp(v+88,who.skin.constData(),50)||q(v)!=from||!q(v+56))return false;
   if(from!=65536&&(!r.touched||to!=65536))return false;
   if(to<65536||to>655360||to%65536)return false;
@@ -719,9 +722,61 @@ struct App:QWidget{
   }
   return !pairedAt||now-pairedAt<45000;
  }
- void detachLive(){
+ // Remember choices only; never reuse an address after a relocation.
+ struct PendingRates{
+  DWORD pid=0;
+  QString path,skin,realm;
+  int xp=1,trait=1,profession=0;
+  QElapsedTimer elapsed;
+  bool samePlayer(DWORD id,const QJsonObject &profile)const{
+   return pid&&pid==id&&!profile["runtimeOnly"].toBool()&&!path.isEmpty()&&!skin.isEmpty()
+     &&profile["path"].toString()==path&&profile["skin"].toString()==skin;
+  }
+ } pending;
+ QPushButton cancelResume{"取消自动恢复"};
+ int traitWait=0;
+ void forgetRates(){pending={};cancelResume.hide();}
+ void rememberRates(){
+  if(pending.pid||!anyRate()||!ready||!linked||linked!=s.pid||!s.alive()||!localOnly.isChecked()
+     ||realmFile.isEmpty()||pairedAt<=sessionStart||selected["runtimeOnly"].toBool())return;
+  pending.pid=linked;pending.path=selected["path"].toString();pending.skin=selected["skin"].toString();
+  pending.realm=realmFile;pending.xp=rate;pending.trait=traitFactor;
+  pending.profession=s.insight.active;pending.elapsed.start();
+  cancelResume.show();
+ }
+ void resumeRates(){
+  if(!pending.pid||busy||editing)return;
+  if(!pending.samePlayer(linked,selected)||s.pid!=linked||pending.elapsed.hasExpired(90000)
+     ||(!realmFile.isEmpty()&&realmFile!=pending.realm)){
+   forgetRates();note.setText("角色、国度已变化或等待超时，已取消自动恢复。");return;
+  }
+  if(realmFile.isEmpty()||pairedAt<=sessionStart||misses||!s.ownerValid())return;
+  if(s.inventoryOnly){forgetRates();return;}
+  auto z=s.classProgress();
+  if(pending.trait>1&&z.id&&z.id!=pending.profession)pending.trait=1;
+  bool canXP=pending.xp>1&&s.xpReady();
+  bool canTrait=pending.trait>1&&z.id&&z.id==pending.profession&&z.total<60000&&s.consistent(z);
+  if(!canXP&&!canTrait&&(pending.xp>1||pending.trait>1))return;
+  if(!checkRealm()||realmFile!=pending.realm)return;
+  if(!localOnly.isChecked())localOnly.setChecked(true);
+  if(!allowLive())return;
+  if(canXP){
+   int requested=pending.xp;pending.xp=1;
+   rate=requested;
+   if(!s.enableXP(rate)){stopXP();forgetRates();note.setText("经验倍率恢复失败，请核对后手动启用。");return;}
+  }
+  if(canTrait){
+   s.clearInsight();
+   if(s.boost(pending.trait)){traitFactor=pending.trait;pending.trait=1;}
+  }
+  if(pending.xp==1&&pending.trait==1){
+   forgetRates();note.setText("已核对原角色和国度。仅恢复仍匹配的倍率，不补算断开期间的收益。");
+  }
+ }
+ void detachLive(bool reconnect=false){
+  if(reconnect)rememberRates();else forgetRates();
   retryAt=QDateTime::currentMSecsSinceEpoch()+1200;
-  reset();s.closeWrite();s.bags.clear();s.wallet={};controls();
+  reset(true);s.closeWrite();s.bags.clear();s.wallet={};controls();
   status.setText("连接暂停 · 上次角色");note.setText("角色、国度或背包已变化，正在重新识别。");
  }
  QLabel purse{"余额未连接"};
@@ -807,7 +862,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.2 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.3 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -835,7 +890,7 @@ struct App:QWidget{
  QLabel traitText;QPushButton traitButton{"启用职业倍率"};QComboBox traitRate;
  int traitFactor=1;
  bool anyRate()const{return rate>1||traitFactor>1;}
- void stopTrait(){s.clearInsight();traitFactor=1;updateXP();}
+ void stopTrait(){traitWait=0;s.clearInsight();traitFactor=1;updateXP();}
  void stopBoth(){if(traitFactor>1)stopTrait();if(rate>1)stopXP();}
  QString className(int id)const{
   static const QStringList names=QString("无 掠夺者 割喉者 剑斗士 牧师 鞭笞者 驱魔人 炎术师 冰霜法师 驭雷者 蛮兵 守护者 圣骑士 圣殿骑士 神秘 刺客 幽魂 龙骑兵 女巫 诡术师 蛇使 狂战士 野蛮人 枪骑兵 弓箭手 游侠 旧法师 哨兵 神射手 军阀 骑士 圣战骑士 旧咒卫 刀锋大师 预言者 死灵法师 朝圣者 僧人 苦行者 柔术师 瘟疫使者 旧炎术师 塞利姆").split(' ');
@@ -865,11 +920,11 @@ struct App:QWidget{
    else if(b.extra)traitText.setText(traitText.text()+QString(" · 上次 +%1，补发 %2").arg(b.earned).arg(b.extra));
   }
   traitButton.setText(traitFactor>1?"关闭职业倍率":"启用职业倍率");
-  traitRate.setEnabled(traitFactor==1&&!busy&&!editing);
-  traitButton.setEnabled(!busy&&!editing&&(traitFactor>1||(z.id&&allowLive())));
-  xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&!busy&&!editing);
-  xpButton.setEnabled((on||(!s.inventoryOnly&&allowLive()&&(!s.direct||s.xpDetected)))&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!anyRate()&&!busy&&!editing);
-  bool available=selected.contains("digest")&&!busy&&!editing&&!anyRate();
+  traitRate.setEnabled(traitFactor==1&&pending.trait==1&&!busy&&!editing);
+  traitButton.setEnabled(!busy&&!editing&&(traitFactor>1||(pending.trait==1&&z.id&&allowLive())));
+  xpButton.setText(on?"关闭经验倍率":"启用经验倍率");xpRate.setEnabled(!on&&pending.xp==1&&!busy&&!editing);
+  xpButton.setEnabled((on||(pending.xp==1&&!s.inventoryOnly&&allowLive()&&(!s.direct||s.xpDetected)))&&!busy&&!editing);role.setEnabled(false);scan.setEnabled(linked&&linked!=MAXDWORD&&!anyRate()&&!busy&&!editing);
+  bool available=!pending.pid&&selected.contains("digest")&&!busy&&!editing&&!anyRate();
   backup.setEnabled(available);restore.setEnabled(available&&backed&&!ready);
   restore.setToolTip(!backed?"请先手动备份当前角色":"请先返回标题主菜单或关闭游戏");
   if(!ready||busy){reading.setText("尚未连接");return;}
@@ -879,6 +934,7 @@ struct App:QWidget{
  }
  void stopXP(){
   int failed=s.resetXP(rate);rate=1;updateXP();
+  if(failed&&(!ready||pending.pid)){note.setText("原经验记录已失效，等待新记录通过校验。");return;}
   if(failed)QMessageBox::warning(this,"未完全恢复","部分倍率字段未能复原，请退出国度重新进入后核对。");
  }
  void toggleXP(){
@@ -910,7 +966,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.2");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.3");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -922,9 +978,10 @@ struct App:QWidget{
   auto line=[&](){auto l=new QHBoxLayout;main->addLayout(l);return l;};
   auto l=line();auto title=new QLabel("实时背包   /   PLUS · 金币");title->setObjectName("title");l->addWidget(title);l->addStretch();l->addWidget(&info);status.setObjectName("status");l->addWidget(&status);
   role.addItem(selected.value("name").toString("等待识别"));
-  l=line();l->addWidget(&backup);l->addWidget(&restore);l->addWidget(&snapshot);l->addWidget(&source);l->addStretch();l->addWidget(&realmStatus);l->addWidget(&localOnly);
+  l=line();l->addWidget(&backup);l->addWidget(&restore);l->addWidget(&snapshot);l->addWidget(&source);l->addStretch();l->addWidget(&realmStatus);l->addWidget(&cancelResume);cancelResume.hide();l->addWidget(&localOnly);
+  connect(&cancelResume,&QPushButton::clicked,this,[this]{forgetRates();note.setText("已取消待恢复的倍率。");if(!busy)controls();});
   localOnly.setToolTip("仅在私人单人国度勾选，检测到本次本地自动保存后才开放实时修改。切换后重新确认。");
-  connect(&localOnly,&QCheckBox::toggled,this,[this](bool on){if(!on)stopBoth();controls();});
+  connect(&localOnly,&QCheckBox::toggled,this,[this](bool on){if(!on){forgetRates();stopBoth();}controls();});
   connect(&backup,&QPushButton::clicked,this,[this]{manual(false);});
   connect(&restore,&QPushButton::clicked,this,[this]{manual(true);});
   l=line();l->addWidget(&role);l->addWidget(&scan);l->addWidget(&reload);search.setPlaceholderText("搜索名称");l->addWidget(&search,1);kind.addItems({"全部物品","所有食物","熟食","饮品","口粮","食材","制作","强化","种植","宝石","余烬","供品","药剂与消耗品","投掷物","扩展材料","食材与料理","其他（只读）"});l->addWidget(&kind);
@@ -962,8 +1019,8 @@ struct App:QWidget{
   grid.setColumnCount(5);grid.setHorizontalHeaderLabels({"物品名称","分类","当前数量","上限","数量地址样本"});grid.horizontalHeader()->setSectionResizeMode(0,QHeaderView::Stretch);grid.setColumnWidth(4,175);grid.verticalHeader()->setDefaultSectionSize(34);grid.verticalHeader()->hide();grid.setSelectionBehavior(QAbstractItemView::SelectRows);grid.setSelectionMode(QAbstractItemView::SingleSelection);grid.setShowGrid(false);grid.setAlternatingRowColors(true);grid.setEditTriggers(QAbstractItemView::NoEditTriggers);main->addWidget(&grid,1);
   l=line();chosen.setObjectName("status");l->addWidget(&chosen,1);l->addWidget(&amount);value.setMinimum(1);value.setMinimumWidth(100);value.setAlignment(Qt::AlignCenter);l->addWidget(&value);l->addWidget(&cap);write.setObjectName("save");l->addWidget(&write);
   note.setWordWrap(true);note.setMinimumHeight(48);note.setObjectName("note");note.setText("进入单人国度后自动识别角色和背包。请选择已有物品，再输入目标数量。修改可能随游戏自动保存。");main->addWidget(&note);
-  connect(&scan,&QPushButton::clicked,this,[this]{begin();});
-  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready){sessionStart=QDateTime::currentMSecsSinceEpoch();attach(s.matched);realmStatus.setText(selected["runtimeOnly"].toBool()?"只读":"等待本地自动保存");}finishedScan();status.setText(ready?"已连接":!selected.contains("digest")?"等待角色匹配":"连接暂停 · 上次角色");note.setText(ready?"仅限私人单人国度。确认上方勾选并等待本次角色与国度共同保存后，才可实时修改。":s.error);if(ready){populate();if(selected["runtimeOnly"].toBool())note.setText("已定位运行中的角色，未匹配到本地角色文件，仅显示实时数据。");else if(s.direct&&selected["partial"].toBool())note.setText("已根据活动角色独立识别各项。存档操作不可用。");else if(s.inventoryOnly)note.setText("仅背包模式。已核对物品归属，金币、倍率和存档操作不可用。");else if(selected["partial"].toBool())note.setText("背包仅部分解析。已禁用存档操作，请核对角色和实时物品。");}controls();});
+  connect(&scan,&QPushButton::clicked,this,[this]{forgetRates();begin();});
+  connect(&watcher,&QFutureWatcher<void>::finished,this,[this]{speed=QString::number(clock.elapsed()/1000.0,'f',1)+" 秒";busy=false;ready=s.error.isEmpty()&&s.alive()&&s.pid==linked;retryAt=QDateTime::currentMSecsSinceEpoch()+8500;if(ready){sessionStart=QDateTime::currentMSecsSinceEpoch();if(pending.pid&&!pending.samePlayer(linked,s.matched))forgetRates();attach(s.matched);realmStatus.setText(selected["runtimeOnly"].toBool()?"只读":"等待本地自动保存");}finishedScan();status.setText(ready?"已连接":!selected.contains("digest")?"等待角色匹配":"连接暂停 · 上次角色");note.setText(ready?"仅限私人单人国度。确认上方勾选并等待本次角色与国度共同保存后，才可实时修改。":s.error);if(ready){populate();if(selected["runtimeOnly"].toBool())note.setText("已定位运行中的角色，未匹配到本地角色文件，仅显示实时数据。");else if(s.direct&&selected["partial"].toBool())note.setText("已根据活动角色独立识别各项。存档操作不可用。");else if(s.inventoryOnly)note.setText("仅背包模式。已核对物品归属，金币、倍率和存档操作不可用。");else if(selected["partial"].toBool())note.setText("背包仅部分解析。已禁用存档操作，请核对角色和实时物品。");}controls();});
 
   connect(&kind,&QComboBox::currentIndexChanged,this,[this]{filter();});
   connect(&search,&QLineEdit::textChanged,this,[this]{filter();});
@@ -974,7 +1031,9 @@ struct App:QWidget{
   connect(&write,&QPushButton::clicked,this,[this]{submit();});
   connect(&timer,&QTimer::timeout,this,[this]{tick();});timer.start(500);controls();
  }
- void reset(){
+ void reset(bool keepPending=false){
+  if(!keepPending)forgetRates();
+  traitWait=0;misses=0;
   realmFile.clear();pairedAt=sessionStart=0;bagMisses=0;realmStatus.setText("等待国度");
   {QSignalBlocker lock(&localOnly);localOnly.setChecked(false);}
   lastXP=selected["saveXP"].toInt(-1);gain=0;initialized=false;lastBalance=-1;sameRows=0;nextRows.clear();ready=false;stopBoth();entries.clear();grid.setRowCount(0);status.setText("未连接");bar.setValue(0);info.clear();select();
@@ -1000,7 +1059,7 @@ struct App:QWidget{
   if(index()<0){grid.setCurrentCell(-1,-1);}select();
  }
  void begin(){
-  reset();clock.start();busy=true;controls();misses=0;
+  reset(true);clock.start();busy=true;controls();misses=0;
   s.closeWrite();if(s.h){CloseHandle(s.h);s.h=nullptr;}s.pid=0;s.insight={};s.wallet={};s.matched={};s.who={};s.heroes.clear();s.bags.clear();s.latest=0;s.error.clear();s.progress=1;s.direct=false;s.liveItems=false;s.xpDetected=false;s.walletDetected=false;s.alternateOwner=0;s.corroborated=0;s.candidatesFound=0;s.activeCount=0;s.moving=0;s.blocksMissed=0;s.inventoryOnly=false;s.matchesFound=0;s.bagPages=0;s.bagCopies=0;s.timestamps=0;s.classPages=0;s.anchors=0;s.partial=0;s.issue=0;s.recent=0;s.folders=0;s.parsed=0;s.failed=0;++attempts;paintScan();
   status.setText("正在只读定位");note.setText("正在核对版本、角色和背包。请留在同一国度，进度见上方。");
   s.matching=s.verified=0;int id=0;watcher.setFuture(QtConcurrent::run([this,id]{s.locate(id);}));
@@ -1023,24 +1082,45 @@ struct App:QWidget{
   filter();
  }
  void tick(){
+  if(pending.pid&&pending.elapsed.hasExpired(90000)){forgetRates();note.setText("倍率恢复已超时，请手动启用。");}
   if(busy){paintScan();return;}if(!ready)return;
   if(!s.alive()||!s.heartbeat()){
-   if(traitFactor>1)stopTrait();
    ++misses;
-   if(!s.alive()||misses>=3)detachLive();else controls();
+   if(!s.alive())detachLive();
+   else if(misses>=(anyRate()?16:3))detachLive(true);
+   else {if(anyRate())note.setText("角色状态暂不可用，已暂停写入，等待复活。");controls();}
    return;
   }
+  const int gap=misses;
   misses=0;
-  if(!checkRealm()){detachLive();return;}
+  if(!checkRealm()){detachLive(pairedAt&&QDateTime::currentMSecsSinceEpoch()-pairedAt>=45000);return;}
+  if(gap&&anyRate())note.setText("已重新确认当前角色，继续监测倍率。");
+  if(gap>=3&&traitFactor>1){
+   const auto z=s.classProgress();
+   if(!z.id||!s.consistent(z)){detachLive(true);return;}
+   if(z.id==s.insight.active)s.clearInsight();
+  }
+  resumeRates();
   auto cur=s.sample();
   if(cur.copies<4){
    sameRows=0;++bagMisses;
-   if(!s.direct&&bagMisses>=3){detachLive();return;}
+   if(!s.direct&&bagMisses>=3){detachLive(true);return;}
    if(bagMisses==3&&!editing){grid.setRowCount(0);entries.clear();info.setText("背包未确认，请重新识别");}
   }else bagMisses=0;
   if(anyRate()&&!allowLive()){stopBoth();note.setText("连接状态变化，两种倍率均已关闭。");}
-  if(rate>1&&!s.enableXP(rate)){stopXP();note.setText("经验字段变化，已关闭普通经验倍率。");}
-  if(traitFactor>1&&!s.boost(traitFactor)){stopTrait();note.setText("职业状态变化，已关闭职业倍率，请核对实际点数。");}
+  if(rate>1&&!s.enableXP(rate)){detachLive(true);return;}
+  if(traitFactor>1){
+   auto z=s.classProgress();
+   if(!z.id||!s.consistent(z)){
+    // Do not amplify a partial frame or submit a failed write again.
+    if(++traitWait>=24){detachLive(true);return;}
+    if(traitWait==2)note.setText("职业数据同步中，保留倍率并等待稳定。");
+   }else{
+    if(traitWait>=2)note.setText("职业数据已同步。");
+    traitWait=0;
+    if(!s.boost(traitFactor)){stopTrait();note.setText("职业或点数发生变化，已停止职业倍率，请核对。");}
+   }
+  }
   controls();if(editing||bagMisses)return;
   QString summary;int seen=0;bool update=false;
   for(auto &[id,g]:cur.groups)if(!s.items.value(id).hidden)for(auto &r:g.rows){

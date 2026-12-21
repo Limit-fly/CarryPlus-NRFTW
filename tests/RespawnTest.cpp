@@ -1,0 +1,76 @@
+#include <QtWidgets>
+#undef main
+#undef NOMINMAX
+#define main guiMain
+#include "../CarryPlus.cpp"
+#undef main
+int qMain(int argc,char**argv){
+ QApplication app(argc,argv);QTemporaryDir tmp;
+ App w;w.timer.stop();Live&s=w.s;w.linked=s.pid=GetCurrentProcessId();
+ s.h=OpenProcess(PROCESS_VM_READ|SYNCHRONIZE,FALSE,s.pid);
+ if(!s.h||!tmp.isValid())return 1;
+ U frames[4][450]={},pages[8][102]={};
+ s.insight.owner=s.alternateOwner=42;s.who.skin=QByteArray(50,0);s.direct=true;
+ for(auto &f:frames){
+  f[0]=42;f[395]=65536;f[402]=200000;
+  s.heroes.append(Hero{U(f)+3248,200000,false});
+ }
+ s.latest=200000;
+ for(auto &p:pages){
+  p[0]=42;p[68]=1ull<<63;p[69]=0xA000A;p[101]=30;s.insight.classes.append(U(p));
+ }
+ auto file=[&](QString name,qint64 ms){
+  QFile f(tmp.filePath(name+".cerimal"));
+  if(!f.open(QFile::WriteOnly)||!f.setFileTime(QDateTime::fromMSecsSinceEpoch(ms),QFile::FileModificationTime))abort();
+  return f.fileName();
+ };
+ auto now=QDateTime::currentMSecsSinceEpoch();
+ w.sessionStart=now-9000;w.ready=true;
+ selected={{"path",file("Character_A",now-7000)},{"skin",QString(100,'0')}};
+ file("Realm_A",now-7000);w.localOnly.setChecked(true);
+ if(!w.checkRealm()||!w.allowLive())return 2;
+ auto tick=[&](){for(auto &f:frames)f[402]+=1092;w.tick();};
+ if(!s.enableXP(5)||!s.boost(10))return 3;
+ w.rate=5;w.traitFactor=10;
+ for(int i=0;i<10;i++)w.tick();
+ if(!w.ready||w.allowLive()||w.rate!=5||w.traitFactor!=10)return 4;
+ tick();if(!w.allowLive()||w.traitFactor!=10||w.rate!=5)return 5;
+ pages[3][101]=0;tick();tick();pages[3][101]=30;tick();
+ if(w.traitFactor!=10||w.traitWait)return 6;
+ for(auto &p:pages)p[69]=0xA0008;
+ tick();if(w.traitFactor!=10||s.insight.baseCurrent!=8)return 7;
+ for(int i=0;i<16;i++)w.tick();
+ if(w.ready||!w.pending.pid||w.anyRate()||w.localOnly.isChecked())return 8;
+ auto pending=w.pending;
+ for(auto &f:frames)if(f[395]!=65536)return 9;
+ // Relocate both component arrays as on a newly resolved entity.
+ U movedFrames[4][450]={},movedPages[8][102]={};
+ memcpy(movedFrames,frames,sizeof frames);memcpy(movedPages,pages,sizeof pages);
+ s.heroes.clear();s.insight={};s.insight.owner=s.alternateOwner=77;
+ for(auto &f:movedFrames){f[0]=77;s.heroes.append(Hero{U(f)+3248,s.latest,false});}
+ for(auto &p:movedPages){p[0]=77;s.insight.classes.append(U(p));}
+ auto step=[&](){for(auto &f:movedFrames)f[402]+=1092;w.tick();};
+ w.ready=true;w.sessionStart=now-5000;
+ w.resumeRates();if(w.anyRate())return 10;
+ file("Character_A",now-3000);file("Realm_A",now-3000);
+ for(auto &p:movedPages)p[69]=0xF000D;
+ step();if(w.pending.pid||!w.allowLive()||w.rate!=5||w.traitFactor!=10||s.insight.before!=15||s.insight.extra)return 11;
+ for(auto &p:movedPages)p[69]=0x10000E;
+ step();Sleep(720);step();step();
+ if(s.classProgress().total!=25||s.classProgress().current!=23)return 12;
+ w.stopBoth();if(w.anyRate())return 13;
+ w.pending=pending;w.realmFile="Realm_B.cerimal";w.resumeRates();if(w.pending.pid||w.anyRate())return 14;
+ w.realmFile=pending.realm;w.pending=pending;selected["path"]="other";w.resumeRates();if(w.pending.pid||w.anyRate())return 15;
+ selected["path"]=pending.path;w.pending=pending;w.pending.pid++;w.resumeRates();if(w.pending.pid||w.anyRate())return 16;
+ w.pending=pending;w.cancelResume.click();if(w.pending.pid)return 17;
+ w.pending=pending;selected["runtimeOnly"]=true;w.resumeRates();if(w.anyRate()||w.pending.pid)return 18;
+ for(auto &f:frames)if(f[395]!=65536)return 19;
+ for(auto &p:pages)if(p[69]!=0xA0008)return 20;
+ selected["runtimeOnly"]=false;
+ w.pending=pending;selected["skin"]="changed";w.resumeRates();if(w.anyRate()||w.pending.pid)return 21;
+ selected["skin"]=pending.skin;
+ w.pending=pending;w.pending.profession=31;w.resumeRates();
+ if(w.traitFactor!=1||w.rate!=5||w.pending.pid)return 22;
+ w.stopBoth();
+ return 0;
+}

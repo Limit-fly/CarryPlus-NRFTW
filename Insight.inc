@@ -92,6 +92,11 @@
    b.extra=b.earned=0;b.quiet.start();return true;
   }
   int delta=z.total-b.before;
+  // Spending settled points is not a gain. Keep the multiplier without
+  // awarding anything or transferring the baseline to a different class.
+  if(z.id==b.active&&!delta&&z.current<b.baseCurrent&&consistent(z)){
+   b.baseCurrent=z.current;b.seen=b.before;b.extra=b.earned=0;return true;
+  }
   if(z.id!=b.active||delta<0||z.current-b.baseCurrent!=delta)return false;
   if(!delta)return true;
   if(b.seen!=z.total){b.seen=z.total;b.quiet.restart();return true;}
