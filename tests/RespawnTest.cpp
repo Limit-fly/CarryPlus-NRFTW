@@ -63,6 +63,23 @@ int qMain(int argc,char**argv){
   if(visible()!=1||w.kind.currentIndex()!=gems)return 56;
   w.reset();if(!w.categories.isTabVisible(craft)||w.hasBatchRows)return 57;
  }
+ {
+  App w;Sample bag;bag.copies=4;
+  w.s.loadCatalog();w.tabs.setCurrentIndex(1);w.displaySample(bag);
+  if(w.entries.size()!=392)return 58;
+  QSet<U> seen;
+  const QMap<QString,int> expected={{"所有食物",97},{"全部消耗品",55},{"全部资源",155},{"其他物品",85}};
+  for(auto it=expected.begin();it!=expected.end();++it){
+   w.kind.setCurrentText(it.key());int n=0;
+   for(int i=0;i<w.entries.size();++i)if(!w.grid.isRowHidden(i)){
+    auto id=w.entries[i].id;
+    if(seen.contains(id)||w.kind.findText(w.s.items.value(id).cat)<0)return 59;
+    seen.insert(id);++n;
+   }
+   if(n!=it.value()||w.hasBatchRows)return 60;
+  }
+  if(seen.size()!=392)return 61;
+ }
  QList<U> cluster;
  for(U index:{0,1,2,3,7,10,11,12})cluster.append(1000000+6080*index);
  for(U stray:{64,10000000}){

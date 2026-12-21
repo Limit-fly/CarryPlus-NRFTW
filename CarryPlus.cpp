@@ -919,7 +919,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.9 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.10 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -1172,7 +1172,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.9");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.10");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -1190,7 +1190,7 @@ struct App:QWidget{
   connect(&localOnly,&QCheckBox::toggled,this,[this](bool on){if(!on){forgetRates();stopBoth();}controls();});
   connect(&backup,&QPushButton::clicked,this,[this]{manual(false);});
   connect(&restore,&QPushButton::clicked,this,[this]{manual(true);});
-  l=line();l->addWidget(&role);l->addWidget(&scan);l->addWidget(&reload);search.setPlaceholderText("搜索名称");l->addWidget(&search,1);kind.addItems({"全部物品","所有食物","熟食","饮品","口粮","食材","制作","强化","种植","宝石","余烬","供品","药剂与消耗品","投掷物","扩展材料","食材与料理","其他（只读）"});l->addWidget(&kind);
+  l=line();l->addWidget(&role);l->addWidget(&scan);l->addWidget(&reload);search.setPlaceholderText("搜索名称");l->addWidget(&search,1);kind.addItems({"全部物品","所有食物","全部消耗品","全部资源","其他物品","熟食","饮品","口粮","食材","制作","强化","种植","宝石","余烬","供品","药剂与消耗品","投掷物","扩展材料","奇物","特殊物品","其他（只读）"});l->addWidget(&kind);
   l=line();l->addWidget(&purse);l->addStretch();l->addWidget(new QLabel("目标总额"));gold.setRange(0,9999);silver.setRange(0,99);copper.setRange(0,99);
   for(auto*spin:{&gold,&silver,&copper}){spin->setMinimumWidth(100);l->addWidget(spin);}
   gold.setSuffix(" 金");silver.setSuffix(" 银");copper.setSuffix(" 铜");l->addWidget(&coinBtn);connect(&coinBtn,&QPushButton::clicked,this,[this]{coins();});
@@ -1299,17 +1299,22 @@ struct App:QWidget{
   }
  }
  void filter(){
-  static const QSet<QString> food={"熟食","饮品","口粮","食材","食材与料理"};
+  static const QHash<QString,QString> pages={
+   {"熟食","所有食物"},{"饮品","所有食物"},{"口粮","所有食物"},{"食材","所有食物"},
+   {"药剂与消耗品","全部消耗品"},{"种植","全部消耗品"},{"投掷物","全部消耗品"},
+   {"制作","全部资源"},{"强化","全部资源"},{"扩展材料","全部资源"},{"供品","全部资源"},
+   {"宝石","其他物品"},{"余烬","其他物品"},{"奇物","其他物品"},{"特殊物品","其他物品"}
+  };
   QHash<QString,int> counts;hasBatchRows=false;
   const auto query=search.text().trimmed();
   for(int i=0;i<entries.size();i++){
    auto m=s.items.value(entries[i].id);
-   bool edible=food.contains(m.cat);
-   bool fits=!kind.currentIndex()||kind.currentText()==m.cat||(kind.currentIndex()==1&&edible);
+   const auto page=pages.value(m.cat);
+   bool fits=!kind.currentIndex()||kind.currentText()==m.cat||kind.currentText()==page;
    bool match=(m.name+" "+m.eng).contains(query,Qt::CaseInsensitive);
    if(match){
     ++counts[kind.itemText(0)];++counts[m.cat];
-    if(edible)++counts[kind.itemText(1)];
+    if(!page.isEmpty())++counts[page];
    }
    grid.setRowHidden(i,!fits||!match);
    if(fits&&match&&!m.locked&&entries[i].n)hasBatchRows=true;
