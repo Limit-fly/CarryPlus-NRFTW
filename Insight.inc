@@ -1,6 +1,7 @@
 // 36823 Quantum component pages. Only support the first entity in an
  // eight-entry page. Match the live hero and every page by generation + id.
  struct Insight {
+  U witness=0,lagging=0;
   U owner=0;
   QList<U> classes,stats;
   int before=0,baseCurrent=0,seen=0,extra=0,earned=0;
@@ -21,6 +22,23 @@
   for(int off:{64,72,80})if(d(p+off)<65536||d(p+off)>65536*5000u)return false;
   return d(p+1308)<=1;
  }
+ // A separate allocation can retain a single copy of the same entity.
+ // Only discard one isolated edge outside a complete eight-page cluster.
+ static void excludeIsolatedClassCopy(QList<U>& pages,U *witness=nullptr){
+  constexpr U stride=760*8;
+  if(pages.size()!=9)return;
+  std::sort(pages.begin(),pages.end());
+  const bool first=pages[1]-pages[0]>stride*32;
+  const bool last=pages[8]-pages[7]>stride*32;
+  if(first==last)return;
+  auto group=pages.mid(first?1:0,8);
+  for(int i=1;i<8;++i){
+   U offset=group[i]-group[0];
+   if(group[i]==group[i-1]||offset%stride||offset>stride*32)return;
+  }
+  if(witness)*witness=first?pages.first():pages.last();
+  pages=group;
+ }
  void findInsight(const vector<U>&refs){
   insight={};if(!alternateOwner||heroes.empty())return;
   U owner=alternateOwner;
@@ -40,10 +58,44 @@
   // A verified active entity can have seven class pages and no matching stat pages.
   // Keep the original paired-page requirement for legacy discovery.
   if(direct){
-   if(!grouped(insight.classes,760*8,7)||!consistent(classProgress()))insight={};
+   excludeIsolatedClassCopy(insight.classes,&insight.witness);
+   if(!grouped(insight.classes,760*8,7)){insight={};return;}
+   refreshClassSet();
+   if(!consistent(classProgress()))insight={};
   }else if(!grouped(insight.classes,760*8)||!grouped(insight.stats,1256*8)||insight.stats.size()!=insight.classes.size())insight={};
  }
  struct Progress{int id=0,current=0,total=0;};
+ // The isolated copy is read-only corroboration. Never write to it or
+ // to a lagging snapshot. Rejoin the latter as soon as it catches up.
+ void refreshClassSet(){
+  auto &b=insight;
+  if(!direct||!b.witness||!b.owner||b.owner!=alternateOwner)return;
+  auto z=classProgress();
+  if(!z.id)return;
+  const I value=I(z.current)|(I(z.total)<<16);
+  auto readPair=[&](U a,I &pair){
+   char v[816];
+   if(!rd(a,v,sizeof v)||q(v)!=b.owner||!classPage(v)||d(v+808)!=I(z.id))return false;
+   pair=d(v+72+16*z.id);return true;
+  };
+  I pair=0;
+  if(b.lagging){
+   if(!readPair(b.lagging,pair)||pair==value||int(pair>>16)>=z.total||
+      z.total-int(pair>>16)!=z.current-int(pair&65535)){
+    b.classes.append(b.lagging);b.lagging=0;
+   }
+   return;
+  }
+  if(b.classes.size()!=8||!readPair(b.witness,pair)||pair!=value)return;
+  U stale=0;
+  for(U a:b.classes){
+   if(!readPair(a,pair))return;
+   if(pair==value)continue;
+   if(stale||int(pair>>16)>=z.total||z.total-int(pair>>16)!=z.current-int(pair&65535))return;
+   stale=a;
+  }
+  if(stale){b.classes.removeOne(stale);b.lagging=stale;}
+ }
  Progress classProgress(int *splitClass=nullptr)const{
   if(splitClass)*splitClass=0;
   Progress z;char v[816];map<I,int> votes;

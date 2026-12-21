@@ -6,6 +6,20 @@
 #undef main
 int qMain(int argc,char**argv){
  QApplication app(argc,argv);QTemporaryDir tmp;
+ QList<U> cluster;
+ for(U index:{0,1,2,3,7,10,11,12})cluster.append(1000000+6080*index);
+ for(U stray:{64,10000000}){
+  auto pages=cluster;pages.insert(4,stray);
+  Live::excludeIsolatedClassCopy(pages);
+  if(pages!=cluster)return 26;
+ }
+ for(auto pages:{cluster+QList<U>{64,10000000},cluster+QList<U>{1000064},
+                 cluster.mid(1)+QList<U>{64},cluster+QList<U>{1000000}}){
+  std::sort(pages.begin(),pages.end());
+  const auto original=pages;
+  Live::excludeIsolatedClassCopy(pages);
+  if(pages!=original)return 27;
+ }
  App w;w.timer.stop();Live&s=w.s;w.linked=s.pid=GetCurrentProcessId();
  s.h=OpenProcess(PROCESS_VM_READ|SYNCHRONIZE,FALSE,s.pid);
  if(!s.h||!tmp.isValid())return 1;
@@ -66,6 +80,17 @@ int qMain(int argc,char**argv){
  for(auto &p:movedPages)p[69]=0x1A0018;
  step();Sleep(720);step();step();
  if(!s.consistent({30,33,35})||w.traitWait||s.insight.extra!=9)return 25;
+ // One old page is quarantined only with independent corroboration.
+ U witness[102];memcpy(witness,movedPages[0],sizeof witness);
+ s.insight.witness=U(witness);
+ for(int i=1;i<8;i++)movedPages[i][69]=0x240022;
+ step();if(s.insight.lagging||!w.traitWait)return 28;
+ witness[69]=0x240022;
+ step();Sleep(720);step();
+ if(s.insight.lagging!=U(movedPages[0])||!s.consistent({30,43,45})
+    ||movedPages[0][69]!=0x230021||witness[69]!=0x240022)return 29;
+ movedPages[0][69]=0x2D002B;
+ step();if(s.insight.lagging||s.insight.classes.size()!=8)return 30;
  w.stopBoth();if(w.anyRate())return 13;
  w.pending=pending;w.realmFile="Realm_B.cerimal";w.resumeRates();if(w.pending.pid||w.anyRate())return 14;
  w.realmFile=pending.realm;w.pending=pending;selected["path"]="other";w.resumeRates();if(w.pending.pid||w.anyRate())return 15;
