@@ -215,11 +215,15 @@ struct Live{
   int failed=syncXP(frames,65536ull*rate,65536);
   closeWrite();return failed;
  }
+ bool matches(const Row&r,U base,I count){
+  char v[416];U current=alternateOwner;
+  return wh&&alive()&&!bags.empty()&&resolveOwner(current)&&current==bags.first().owner
+    &&!items.value(r.id).locked&&rd(base+Layout::SlotQuantity-8,v,sizeof v)
+    &&q(v+404)==current&&q(v+12)==r.id&&d(v)==r.seed&&d(v+4)<=1&&d(v+8)==count;
+ }
  bool put(const Row&r,U base,I goal){
   const U addr=base+Layout::SlotQuantity;
-  char v[416];
-  U current=alternateOwner;
-  if(!wh||!alive()||bags.empty()||!resolveOwner(current)||current!=bags.first().owner||items.value(r.id).locked||!rd(addr-8,v,sizeof v)||q(v+404)!=bags.first().owner||q(v+12)!=r.id||d(v)!=r.seed||d(v+4)>1||d(v+8)!=I(r.count)||goal<1||goal==I(r.count)||goal>I(items.value(r.id).cap))return false;
+  if(goal<1||goal==I(r.count)||goal>I(items.value(r.id).cap)||!matches(r,base,r.count))return false;
   SIZE_T n=0;return WriteProcessMemory(wh,(void*)addr,&goal,4,&n)&&n==4;
  }
  // Alternative to the fixed tick test: require two advancing intervals
@@ -586,7 +590,8 @@ struct Live{
   walletDetected=balance()>=0;
   progress=100;
  }
- bool heartbeat(bool waitNext=false){
+ bool heartbeat(bool waitNext=false){return checkClock(waitNext?4:0);}
+ bool checkClock(int remaining){
   U newest=0;int good=0,unchanged=0;for(auto &r:heroes){
    if(alternateOwner){
     U current=0;
@@ -600,9 +605,9 @@ struct Live{
   }
   // A confirmation can land in the same frame as the polling timer.
   // Only resample identical, valid clocks. Never retry the write.
-  if(waitNext&&unchanged>=3&&unchanged==heroes.size()){
-   Sleep(65);
-   return alive()&&heartbeat(false);
+  if(remaining&&(good<3||newest<=latest)&&good+unchanged>=3&&good+unchanged==heroes.size()){
+   Sleep(38);
+   return alive()&&checkClock(remaining-1);
   }
   if(good<3||newest<=latest)return false;
   latest=newest;verified=good;return true;
@@ -684,9 +689,20 @@ Row lookup(const Sample&s,Choice c){
 int sendOne(Live&s,Choice c,int goal){
  if(!s.items.contains(c.id)||s.items.value(c.id).locked||goal<1||goal>s.items.value(c.id).cap||goal==c.n||!s.alive())return 0;
  bool keep=s.wh!=nullptr;auto v=s.sample();auto r=lookup(v,c);
+ for(int wait=0;wait<4&&v.copies>=4&&r.count==c.n&&r.locations.size()<v.copies;++wait){
+  Sleep(30);v=s.sample();r=lookup(v,c);
+ }
  if(v.copies<4||r.count!=c.n||r.locations.size()*3<v.copies*2||!s.writable())return 0;
- int ok=0;for(U p:r.locations)if(s.put(r,p,goal))ok++;
- if(!keep){s.closeWrite();}return ok;
+ // Compare each stack again immediately before writing. The simulation
+ // may have already propagated the new count to another frame.
+ int ok=0;
+ for(U p:r.locations)if(!s.matches(r,p,c.n)){if(!keep)s.closeWrite();return 0;}
+ for(U p:r.locations){
+  if(s.put(r,p,goal))++ok;
+  else if(!s.matches(r,p,goal))break;
+ }
+ if(!keep)s.closeWrite();
+ return ok;
 }
 struct App:QWidget{
  Live s;
@@ -786,15 +802,15 @@ struct App:QWidget{
   int n=ready&&!busy&&!misses?s.balance():-1;
   purse.setText(!ready?"余额未连接":n<0?"余额未确认":("当前 "+price(n)));
   if(n>=0&&!initialized){gold.setValue(n/10000);silver.setValue(n/100%100);copper.setValue(n%100);initialized=true;}
-  lastBalance=n;coinBtn.setEnabled(allowLive()&&n>=0&&!busy&&!editing&&!anyRate());
+  lastBalance=n;coinBtn.setEnabled(allowLive()&&n>=0&&!busy&&!editing&&!pending.pid);
  }
  void coins(){
   int old=lastBalance,target=amountOf(gold.value(),silver.value(),copper.value());
-  if(!allowLive()||editing||busy||misses||anyRate()||old<0||s.balance()!=old){note.setText("余额有变化，请等待读数稳定。");return;}
+  if(!allowLive()||editing||busy||misses||pending.pid||old<0||s.balance()!=old){note.setText("余额有变化，请等待读数稳定。");return;}
   if(!target||target==old){note.setText("请输入不同的目标余额，至少保留 1 铜。");return;}
   editing=true;controls();
   bool confirmed=QMessageBox::question(this,"核对当前余额",QString("%1\n游戏当前余额应为 %2\n目标总额为 %3\n\n请核对游戏显示。仅限单人国度，期间请勿买卖。余额不符请取消。确认修改？").arg(s.who.name,price(old),price(target)),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
-  if(!confirmed||!allowLive()||!checkRealm()||misses||s.balance()!=old){editing=false;controls();note.setText("已取消或余额已变化，未写入。");return;}
+  if(!confirmed||!allowLive()||!checkRealm()||misses||pending.pid||s.balance()!=old){editing=false;controls();note.setText("已取消或余额已变化，未写入。");return;}
   int expected=s.wallet.bases.size(),n=s.changeCoins(old,target);
   if(n<=0){
    editing=false;controls();
@@ -862,7 +878,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.6 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.7 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -979,13 +995,13 @@ struct App:QWidget{
   status.setText("等待回读");note.setText("请暂时不要使用或移动这组物品。");
   QTimer::singleShot(1300,this,[this,c,goal,name]{
    editing=false;if(!ready){note.setText("连接中断，无法确认写入结果。请在游戏内检查。");controls();return;}
-   auto cur=s.sample();auto r=lookup(cur,c);bool ok=r.count==goal&&r.locations.size()*3>=cur.copies*2;
+   auto cur=s.sample();auto r=lookup(cur,c);bool ok=cur.copies>=4&&r.count==goal&&r.locations.size()==cur.copies;
    status.setText("已连接");note.setText(ok?QString("%1   %2 → %3，内存回读一致。请等待自动保存，重进核实。").arg(name).arg(c.n).arg(goal):"回读未确认，请检查背包。不会自动重试。");
    populate();controls();
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.6");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.7");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
@@ -1195,7 +1211,9 @@ struct App:QWidget{
   if(adding()&&!c.n){carryMenu(name);return;}
   editing=true;controls();
   bool yes=confirmQuantity(name,c.n,goal);
-  if(!yes||!allowLive()||!checkRealm()||!s.heartbeat(true)){editing=false;controls();return;}
+  if(!yes||!allowLive()||!checkRealm()||bagMisses||!s.heartbeat(true)){
+   editing=false;controls();if(yes)note.setText("角色或背包尚未稳定，未写入。请等游戏恢复运行再试。");return;
+  }
   apply(c,goal);
  }
  void closeEvent(QCloseEvent *e)override{s.cancel=true;watcher.waitForFinished();stopBoth();e->accept();}
