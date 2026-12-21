@@ -58,6 +58,14 @@ int qMain(int argc,char**argv){
  for(auto &p:movedPages)p[69]=0x10000E;
  step();Sleep(720);step();step();
  if(s.classProgress().total!=25||s.classProgress().current!=23)return 12;
+ // Two older snapshots lag beyond the old 24-tick disconnect threshold.
+ for(int i=0;i<6;i++)movedPages[i][69]=0x1A0018;
+ for(int i=0;i<40;i++)step();
+ if(!w.ready||w.rate!=5||w.traitFactor!=10||w.traitWait!=40)return 23;
+ for(int i=0;i<8;i++)if(movedPages[i][69]!=(i<6?0x1A0018:0x190017))return 24;
+ for(auto &p:movedPages)p[69]=0x1A0018;
+ step();Sleep(720);step();step();
+ if(!s.consistent({30,33,35})||w.traitWait||s.insight.extra!=9)return 25;
  w.stopBoth();if(w.anyRate())return 13;
  w.pending=pending;w.realmFile="Realm_B.cerimal";w.resumeRates();if(w.pending.pid||w.anyRate())return 14;
  w.realmFile=pending.realm;w.pending=pending;selected["path"]="other";w.resumeRates();if(w.pending.pid||w.anyRate())return 15;
