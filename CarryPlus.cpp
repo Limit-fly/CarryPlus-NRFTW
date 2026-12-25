@@ -27,7 +27,7 @@ struct Plan{int goal,extra;};
 Plan plan(int prev,int cur,int cap,int rate){int n=min(cap-cur,max(0,cur-prev)*(rate-1));return {cur+n,n};}
 // Session-local structure bases. None of these addresses survive a relink.
 namespace Layout {
- constexpr U WalletBalance=36, SlotQuantity=44, SlotStride=440, SlotItem=48;
+ constexpr U WalletBalance=36, SlotQuantity=44, LegacyStride=440, Ptr81Stride=504, SlotItem=48;
 }
 struct Wallet{U owner=0,hidden=0;QList<U> bases;};
 bool coinShape(const char*p){
@@ -66,6 +66,8 @@ static QJsonObject carryCall(QJsonObject cmd){
  return result;
 }
 struct Live{
+ // Each slot ends with its owner and creation timestamp. Bind the stride on every new connection.
+ U slotStride=Layout::LegacyStride;
  QJsonObject matched;
  atomic<bool> direct{false},liveItems{false},xpDetected{false},walletDetected{false};
  bool ownerValid()const{
@@ -217,10 +219,10 @@ struct Live{
   closeWrite();return failed;
  }
  bool matches(const Row&r,U base,I count){
-  char v[416];U current=alternateOwner;
+  char v[Layout::Ptr81Stride];U current=alternateOwner;
   return wh&&alive()&&!bags.empty()&&resolveOwner(current)&&current==bags.first().owner
-    &&!items.value(r.id).locked&&rd(base+Layout::SlotQuantity-8,v,sizeof v)
-    &&q(v+404)==current&&q(v+12)==r.id&&d(v)==r.seed&&d(v+4)<=1&&d(v+8)==count;
+    &&!items.value(r.id).locked&&rd(base+Layout::SlotQuantity-8,v,slotStride-Layout::SlotQuantity+16)
+    &&q(v+slotStride-Layout::SlotQuantity+8)==current&&q(v+12)==r.id&&d(v)==r.seed&&d(v+4)<=1&&d(v+8)==count;
  }
  bool put(const Row&r,U base,I goal){
   const U addr=base+Layout::SlotQuantity;
@@ -335,6 +337,7 @@ struct Live{
   const bool build80=metaHash=="d73fde46b529f558e1a3b22670aac17bcb72fa29a5d81c9a98aa08638eceb606" && dllHash=="8cc741e834bc9886b509297ed86d856b847f3d7fd66f05b022fc8c870d2eb211";
   const bool build81=metaHash=="62a145c01b4651dfd9608797edb678d2df62a6d844647f76dd20664838ee196c" && dllHash=="809ff59fab636058a60ecc32caaa53d457a9d3656e2a78e19d616868953d0a08";
   if(!build23 && !build80 && !build81){error="版本不匹配，仅支持兼容的 37081、36880、36823 构建。";return;}
+  slotStride=build81?Layout::Ptr81Stride:Layout::LegacyStride;
   progress=18;
   vector<pair<U,U>> regions;U sum=0;
   MEMORY_BASIC_INFORMATION m{};
@@ -399,8 +402,8 @@ struct Live{
      }
      if(!(i%64)&&val>>60==8&&I(val)>0&&I(val)<1000000&&(i+1312>z||classPage(p)||statPage(p)))heads[val].push_back(a+off+i);
      if(val>>60==8&&i>=24&&i+32<=z&&coinShape(p))candidates[{val,q(p-8)}].append(a+off+i-24);
-     if(i+448>z||!d(p+44)||d(p+44)>9999||d(p+40)>1)continue;
-     val=q(p+440);
+     if(i+slotStride+8>z||!d(p+44)||d(p+44)>9999||d(p+40)>1)continue;
+     val=q(p+slotStride);
      if(val>>60!=8||I(val)>1000000||!I(val)||!items.contains(q(p+48)))continue;
      owners[val].push_back(a+off+i+48);
     }
@@ -554,11 +557,11 @@ struct Live{
   for(auto &[owner,locs]:owners){
    if(owner!=entity||locs.size()<12)continue;
    map<U,QList<U>> lanes;
-   for(auto a:locs)lanes[a%440].append(a);
+   for(auto a:locs)lanes[a%slotStride].append(a);
    QList<Bag> candidate;
    for(auto &[key,v]:lanes){
     for(int j=0;j<v.size();){
-     int k=j+1;while(k<v.size()&&v[k]-v[j]<440*185)k++;
+     int k=j+1;while(k<v.size()&&v[k]-v[j]<slotStride*185)k++;
      if(k-j>=who.required){
       int matches=0;for(int x=j;x<k;x++){char raw[24];if(rd(v[x]-16,raw,24)&&who.seeds.contains(q(raw+16),d(raw+4)))matches++;}
       if(matches>=who.required){candidate<<Bag{owner,v[(j+k)/2]};matching=max(matches,matching);}
@@ -570,7 +573,7 @@ struct Live{
    if(candidate.size()>=4&&candidate.size()<=36){
     bags=candidate;auto snapNow=sample();QList<U> times;
     for(auto &[id,g]:snapNow.groups)for(auto&r:g.rows){
-     QList<U> t;for(auto loc:r.locations){U stamp=0;if(rd(loc+Layout::SlotQuantity+404,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)t<<stamp;}
+     QList<U> t;for(auto loc:r.locations){U stamp=0;if(rd(loc+slotStride+8,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)t<<stamp;}
      if(t.size()*2>snapNow.copies){sort(t.begin(),t.end());times<<t[t.size()/2];}
     }
     bagCopies=snapNow.copies;timestamps=int(times.size());
@@ -661,21 +664,21 @@ struct Live{
   map<pair<U,Identity>,vector<Lane>> layouts;
   QSet<U> seenAddresses;
   constexpr int radius=170;
-  QByteArray bytes(440*(2*radius+2),Qt::Uninitialized);
+  QByteArray bytes(slotStride*(2*radius+2),Qt::Uninitialized);
   for(auto &bag:bags){
-   U start=bag.anchor-radius*Layout::SlotStride-Layout::SlotItem;
+   U start=bag.anchor-radius*slotStride-Layout::SlotItem;
    if(!rd(start,bytes.data(),bytes.size()))continue;
    map<Stack,pair<int,U>> found;
    QSet<QPair<U,I>> known;
    for(int j=0;j<=radius*2;j++){
-    const char*p=bytes.constData()+440*j;// From the quantity field, this record's owner is +396, not -44.
-    if(q(p+440)!=bag.owner)continue;
+    const char*p=bytes.constData()+slotStride*j;
+    if(q(p+slotStride)!=bag.owner)continue;
     U id=q(p+48);auto it=items.constFind(id);
     if(it==items.cend()||d(p+44)<1||d(p+44)>I(it->cap)||d(p+40)>1)continue;
     Stack token{id,d(p+36)};
     if(who.seeds.contains(id,token.seed))known.insert({id,token.seed});
     if(found.count(token))found[token]={0,0};
-    else found[token]={int(d(p+44)),start+Layout::SlotStride*j};
+    else found[token]={int(d(p+44)),start+slotStride*j};
    }
    if(known.size()<who.required)continue;
    vector<pair<U,I>> ids;bool overlap=false;
@@ -692,7 +695,7 @@ struct Live{
     QList<U> stamps;
     for(auto &[key,r]:found)if(r.first&&who.seeds.contains(key.id,key.seed)){
      U stamp=0;
-     if(rd(r.second+Layout::SlotQuantity+404,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)stamps<<stamp;
+     if(rd(r.second+slotStride+8,&stamp,8)&&stamp>630000000000000000ull&&stamp<660000000000000000ull)stamps<<stamp;
     }
     if(stamps.size()!=3)continue;
     sort(stamps.begin(),stamps.end());batch=stamps[1];
@@ -922,7 +925,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.12 / 37081、36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.13 / 37081、36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -1175,7 +1178,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  37081、36880、36823  /  1.5.12");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  37081、36880、36823  /  1.5.13");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
