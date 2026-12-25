@@ -57,7 +57,7 @@ static QJsonObject carryCall(QJsonObject cmd){
  if(result.isEmpty()&&cmd["action"]=="discover"){
   auto err=p.readAllStandardError();
   if(err.contains("ModuleNotFoundError"))return {{"error","运行组件缺失，请重新完整解压"}};
-  if(err.contains("36823")||err.contains("运行版本不支持"))return {{"error","游戏构建不兼容，仅支持 36880、36823"}};
+  if(err.contains("36823")||err.contains("运行版本不支持"))return {{"error","游戏构建不兼容，仅支持 37081、36880、36823"}};
   if(err.contains("PermissionError"))return {{"error","读取游戏文件权限不足"}};
   if(err.contains("FileNotFoundError"))return {{"error","找不到游戏配置文件"}};
   return {{"error","存档读取组件启动失败"}};
@@ -333,7 +333,8 @@ struct Live{
   const auto dllHash=hash("GameAssembly.dll");
   const bool build23=metaHash=="2d54263605e631c8cb27051286b7f6d06c18bd0a561aab0cb836bc75d33f4ab9" && dllHash=="e965622d946db12b7b69bfdb295d9d7249c75536ec38ac9a08a1bbdbf2280742";
   const bool build80=metaHash=="d73fde46b529f558e1a3b22670aac17bcb72fa29a5d81c9a98aa08638eceb606" && dllHash=="8cc741e834bc9886b509297ed86d856b847f3d7fd66f05b022fc8c870d2eb211";
-  if(!build23 && !build80){error="版本不匹配，仅支持兼容的 36880、36823 构建。";return;}
+  const bool build81=metaHash=="62a145c01b4651dfd9608797edb678d2df62a6d844647f76dd20664838ee196c" && dllHash=="809ff59fab636058a60ecc32caaa53d457a9d3656e2a78e19d616868953d0a08";
+  if(!build23 && !build80 && !build81){error="版本不匹配，仅支持兼容的 37081、36880、36823 构建。";return;}
   progress=18;
   vector<pair<U,U>> regions;U sum=0;
   MEMORY_BASIC_INFORMATION m{};
@@ -921,7 +922,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.11 / 36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.12 / 37081、36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -1174,7 +1175,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  36880、36823  /  1.5.11");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  37081、36880、36823  /  1.5.12");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }

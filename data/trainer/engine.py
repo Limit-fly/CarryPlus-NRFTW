@@ -11,7 +11,7 @@ def resolve_root():
   raise ValueError('无法核对运行中的游戏程序')
  version=json.loads((data/'StreamingAssets/build_version.json').read_text('utf-8-sig'))['BuildID']
  config=json.loads((data/'StreamingAssets/build-meta.json').read_text('utf-8-sig'))
- if version not in (36823,36880) or str(version)!=config['TeamCityBuildId'] or config['Config']['PtrBuild'] is not True:
+ if version not in (36823,36880,37081) or str(version)!=config['TeamCityBuildId'] or config['Config']['PtrBuild'] is not True:
   raise ValueError('运行版本不支持，未读取其他版本的存档')
  # Unity metadata v39 stores a string literal offset table and its UTF-8 payload.
  with metadata.open('rb') as f:
@@ -36,10 +36,10 @@ def save_folders():
   except (OSError,RuntimeError):continue
  return folders
 with metadata.open("rb") as stream:
- stream.seek({'36823':16588680,'36880':16639288}[build])
+ stream.seek({'36823':16588680,'36880':16639288,'37081':16694712}[build])
  dictionary=stream.read(112640)
 if hashlib.sha256(dictionary).hexdigest()!="dfb7c689e4c70d9be9a7dc12874bf9ae3f1e53a169fb933d15fe26baac930862":
- raise ValueError("存档字典不匹配，请检查 36880 或 36823 游戏文件")
+ raise ValueError("存档字典不匹配，请检查 37081、36880 或 36823 游戏文件")
 zd=z.ZstdCompressionDict(dictionary)
 def check(ok,msg='不支持的角色数据，已停止'):
  if not ok:raise ValueError(msg)
