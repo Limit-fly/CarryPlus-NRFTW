@@ -18,7 +18,7 @@ struct Material{QString name,cat;int cap;QString eng={};bool extra=false,locked=
 struct Profile{QString name;QByteArray skin;QMultiMap<U,I> seeds;int required=4;};
 struct Hero{U a,time;bool touched=false;};
 struct Entry{U id,loc;I seed,n;};
-struct Bag{U owner,anchor;};
+struct Bag{U owner,anchor;U first=0,limit=~U(0);};
 struct Stack{U id;I seed;bool operator<(const Stack&o)const{return tie(id,seed)<tie(o.id,o.seed);}};
 struct Row{U id;I seed;int count;QList<U> locations;};
 struct Group{QList<Row> rows;int total=0;};
@@ -561,10 +561,26 @@ struct Live{
    QList<Bag> candidate;
    for(auto &[key,v]:lanes){
     for(int j=0;j<v.size();){
-     int k=j+1;while(k<v.size()&&v[k]-v[j]<slotStride*185)k++;
+     // Adjacent simulation copies can occupy the same lane, only 32 slots apart.
+     // A repeated sequence of saved instances starts a new copy, even without padding.
+     int k=j;
+     QSet<QPair<U,I>> seen;
+     for(;k<v.size()&&v[k]-v[j]<slotStride*185;++k){
+      char raw[24];if(!rd(v[k]-16,raw,24))continue;
+      const QPair<U,I> token{q(raw+16),d(raw+4)};
+      if(!who.seeds.contains(token.first,token.second))continue;
+      if(seen.size()>=who.required&&seen.contains(token)){
+       int repeated=1;
+       for(int z=k+1;z<v.size()&&z<k+who.required&&v[z]-v[k]<slotStride*16;++z){
+        if(rd(v[z]-16,raw,24)&&seen.contains({q(raw+16),d(raw+4)}))++repeated;
+       }
+       if(repeated>=who.required)break;
+      }
+      seen.insert(token);
+     }
      if(k-j>=who.required){
       int matches=0;for(int x=j;x<k;x++){char raw[24];if(rd(v[x]-16,raw,24)&&who.seeds.contains(q(raw+16),d(raw+4)))matches++;}
-      if(matches>=who.required){candidate<<Bag{owner,v[(j+k)/2]};matching=max(matches,matching);}
+      if(matches>=who.required){candidate<<Bag{owner,v[(j+k)/2],j?v[j]:0,k<v.size()?v[k]:~U(0)};matching=max(matches,matching);}
      }
      j=k;
     }
@@ -671,6 +687,8 @@ struct Live{
    map<Stack,pair<int,U>> found;
    QSet<QPair<U,I>> known;
    for(int j=0;j<=radius*2;j++){
+    const U item=start+slotStride*j+Layout::SlotItem;
+    if(item<bag.first||item>=bag.limit)continue;
     const char*p=bytes.constData()+slotStride*j;
     if(q(p+slotStride)!=bag.owner)continue;
     U id=q(p+48);auto it=items.constFind(id);
@@ -925,7 +943,7 @@ struct App:QWidget{
   QString state=busy?"扫描中":ready?(realmFile.isEmpty()?"等待国度保存":"已匹配"):!linked?"等待游戏":linked==MAXDWORD?"游戏进程不唯一或权限不足":"等待重试";
   if(ready&&s.direct)state+=" · 实时角色";
   if(ready&&s.inventoryOnly)state+=" · 仅背包";
-  return QString("CarryPlus 1.5.13 / 37081、36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
+  return QString("CarryPlus 1.5.14 / 37081、36880、36823\n状态  %1\n当前扫描  %2\n").arg(state,attempts?scanSummary(s.progress.load()):QString("尚未扫描"))
    +QString("主菜单操作 %1\n").arg(menuResult)+scanStats()+QString("实时角色 %1  实时物品锚点 %2  金币 %3  经验 %4\n").arg(s.direct.load()).arg(s.liveItems.load()).arg(s.walletDetected.load()).arg(s.xpDetected.load())+"\n上次失败  "+(failure.isEmpty()?QString("无"):failure)+"\n"+lastFailureStats;
  }
  void exportReport(){
@@ -1178,7 +1196,7 @@ struct App:QWidget{
   });
  }
  App(){
-  setWindowTitle("恶意不息  /  实时背包  ·  37081、36880、36823  /  1.5.13");resize(1060,830);
+  setWindowTitle("恶意不息  /  实时背包  ·  37081、36880、36823  /  1.5.14");resize(1060,830);
   setStyleSheet(R"(QTabBar::tab{background:#203241;padding:10px 22px;color:#b7c9d3} QTabBar::tab:selected{background:#285447;color:white;border-bottom:2px solid #8ce2c4} QWidget{background:#101923;color:#e4ecf2;font:10pt "Microsoft YaHei UI";} QLabel#title{font-size:19pt;font-weight:bold;color:#f1d7a6} QLabel#status{color:#83e0c2} QLabel#note{color:#a4bed0} QLineEdit,QComboBox,QSpinBox,QPushButton{background:#213444;border:1px solid #395164;border-radius:5px;padding:7px 11px;} QPushButton:hover{background:#30546a} QPushButton:disabled,QSpinBox:disabled{background:#182735;color:#748899} QPushButton#save:enabled{background:#8ce2c4;color:#0d2324;font-weight:bold} QTableWidget{background:#12212e;alternate-background-color:#192b3a;selection-background-color:#245849;selection-color:white;border:1px solid #263c4c} QHeaderView::section{background:#213444;color:#bfceda;padding:8px;border:none} QProgressBar{border:none;background:#22303b} QProgressBar::chunk{background:#76d6ba})");
   setStyleSheet(styleSheet()+R"(
    QCheckBox { spacing: 7px; }
